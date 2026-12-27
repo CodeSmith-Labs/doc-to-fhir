@@ -1,0 +1,40 @@
+spring:
+  application:
+    name: doc-to-fhir
+  docker:
+    compose:
+      enabled: false
+  threads:
+    virtual:
+      enabled: true
+  ai:
+    ollama:
+      chat:
+        base-url: http://localhost:11434
+        model: medgemma2:e4b-nvfp4
+#        format: json
+        keep_alive: 2m
+        think: false
+        repeat-penalty: 1.05
+        # Context & Throughput
+        num-ctx: 2048
+        num-batch: 512
+        f16-kv: true
+        # Hardware Acceleration
+        num-gpu: -1
+        num-thread: 2
+        use-numa: true
+        # Memory
+        use-mmap: true
+        use-mlock: true
+        # Logic/Quality
+        top-p: 0.9
+        temperature: 0.0
+logging:
+  level:
+    ca.uhn.fhir.context.FhirContext: WARN
+    ca.uhn.fhir.util.XmlUtil: WARN
+    ca.uhn.fhir.context.support.DefaultProfileValidationSupport: WARN
+    ca.uhn.fhir.parser.LenientErrorHandler: ERROR
+
+
