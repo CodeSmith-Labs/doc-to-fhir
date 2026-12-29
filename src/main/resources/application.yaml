@@ -3,10 +3,15 @@ spring:
     name: doc-to-fhir
   docker:
     compose:
-      enabled: false
+      enabled: true
   threads:
     virtual:
       enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    liquibase:
+      change-log: classpath:db/changelog/db.changelog-master.yaml
   ai:
     ollama:
       chat:
