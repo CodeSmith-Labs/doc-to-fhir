@@ -15,6 +15,7 @@ import javax.imageio.stream.ImageOutputStream;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.Iterator;
 
 /**
@@ -60,8 +61,33 @@ public class PdfImageRenderer {
         }
     }
 
+    /**
+     * Renders a single 1-based page from a PDF file on disk into PNG bytes.
+     */
+    public static byte[] renderPageAsPngBytes(Path pdfFile, int pageNumber) throws IOException {
+        try (PDDocument document = Loader.loadPDF(pdfFile.toFile())) {
+            int pageIndex = pageNumber - 1;
+            if (pageIndex < 0 || pageIndex >= document.getNumberOfPages()) {
+                throw new IllegalArgumentException(
+                        "Invalid pageNumber %d for PDF with %d pages"
+                                .formatted(pageNumber, document.getNumberOfPages()));
+            }
+            PDFRenderer renderer = new PDFRenderer(document);
+            BufferedImage image = renderer.renderImageWithDPI(pageIndex, DEFAULT_DPI, ImageType.RGB);
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            ImageIO.write(image, "png", baos);
+            return baos.toByteArray();
+        }
+    }
+
     public static int getPageCount(byte[] pdfBytes) throws IOException {
         try (PDDocument document = Loader.loadPDF(pdfBytes)) {
+            return document.getNumberOfPages();
+        }
+    }
+
+    public static int getPageCount(Path pdfFile) throws IOException {
+        try (PDDocument document = Loader.loadPDF(pdfFile.toFile())) {
             return document.getNumberOfPages();
         }
     }

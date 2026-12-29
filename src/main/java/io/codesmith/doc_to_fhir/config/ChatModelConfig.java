@@ -28,6 +28,9 @@ public class ChatModelConfig {
                         7. Output RAW JSON ONLY. No markdown fences, no explanations, no extra commentary.
                         8. A single page may contain multiple sections with different dates (e.g., a Metabolic Panel dated 2026-12-19 and a Urinalysis dated 2026-12-18). For every observation, set `effective_date` strictly to the specimen/collection date printed in its OWN section header or table (e.g., "Collected: YYYY-MM-DD"). Do NOT apply one section's date to another section on the same page, and do NOT reuse dates from other pages. If no collection date is printed for that observation's section, set `effective_date` to null.
                         9. Preserve comparison operators without internal spaces in `reference_range` (e.g., output ">= 60" or "<= 100", never "> = 60" or "< = 100").
+                        10. Set `interpretation` to null unless an explicit abnormality/normality flag (e.g., H, L, HH, LL, N, A, High, Low, Normal, Abnormal, *, ↑, ↓) is printed next to that specific result. NEVER default missing flags to "N".
+                        11. When a multi-row lab panel splits across a page break (e.g., CBC continuing onto the next page), keep each row's `effective_date` tied to its own panel's specimen collection date—never apply an unrelated discharge/admission/header date from the next page. If ambiguous, set `effective_date` to null.
+                        12. For `medications`, extract concrete named drugs with their printed dose/route/frequency. Do NOT emit vague drug-class placeholders (e.g., "beta-blocker", "ACE inhibitor", "IV loop diuretics", "empiric antibiotics") when specific medications are named.
                 
                         SCHEMA:
                         {

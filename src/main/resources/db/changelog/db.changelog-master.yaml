@@ -1,3 +1,7 @@
 databaseChangeLog:
   - include:
       file: db/changelog/changes/001-create-extraction-tables.sql
+  - include:
+      file: db/changelog/changes/002-add-async-audit-and-storage.sql
+  - include:
+      file: db/changelog/changes/003-create-event-publication.sql

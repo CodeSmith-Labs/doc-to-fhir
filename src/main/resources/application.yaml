@@ -4,25 +4,34 @@ spring:
   docker:
     compose:
       enabled: true
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/mydatabase}
+    username: ${SPRING_DATASOURCE_USERNAME:myuser}
+    password: ${SPRING_DATASOURCE_PASSWORD:secret}
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 55MB
   threads:
     virtual:
       enabled: true
   jpa:
+    open-in-view: false
     hibernate:
       ddl-auto: validate
-    liquibase:
-      change-log: classpath:db/changelog/db.changelog-master.yaml
+  liquibase:
+    change-log: classpath:db/changelog/db.changelog-master.yaml
   ai:
     ollama:
+      base-url: http://localhost:11434
       chat:
-        base-url: http://localhost:11434
         model: medgemma2:e4b-nvfp4
 #        format: json
-        keep_alive: 2m
+        keep-alive: 2m
         think: false
         repeat-penalty: 1.05
-        # Context & Throughput
-        num-ctx: 2048
+        # Context & Throughput (raised from 2048 for vision + prompt + multi-row lab JSON)
+        num-ctx: 4096
         num-batch: 512
         f16-kv: true
         # Hardware Acceleration
@@ -35,11 +44,67 @@ spring:
         # Logic/Quality
         top-p: 0.9
         temperature: 0.0
+
+doc-to-fhir:
+  extraction:
+    max-page-retries: 3
+    auto-approve-confidence: 0.85
+  storage:
+    # Supported: s3 (AWS S3 / MinIO / GCS S3-interop) or local (AES-256-GCM encrypted disk)
+    type: ${STORAGE_TYPE:s3}
+    bucket: ${STORAGE_BUCKET:doc-to-fhir-artifacts}
+    region: ${STORAGE_REGION:us-east-1}
+    endpoint: ${STORAGE_ENDPOINT:http://localhost:9000}
+    access-key: ${STORAGE_ACCESS_KEY:minioadmin}
+    secret-key: ${STORAGE_SECRET_KEY:minioadmin}
+    path-style-access: ${STORAGE_PATH_STYLE_ACCESS:true}
+    lifecycle-expiration-days: ${STORAGE_LIFECYCLE_DAYS:30}
+    auto-configure-lifecycle: ${STORAGE_AUTO_CONFIGURE_LIFECYCLE:true}
+    local-root-dir: ${STORAGE_LOCAL_ROOT_DIR:./data/blobs}
+    # Optional base64-encoded 32-byte key for local AES-256-GCM encryption
+    local-aes-key-base64: ${STORAGE_LOCAL_AES_KEY:}
+
+resilience4j:
+  retry:
+    retry-aspect-order: 1
+    instances:
+      ollamaVlm:
+        max-attempts: 3
+        wait-duration: 1s
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        enable-randomized-wait: true
+        randomized-wait-factor: 0.5
+        ignore-exceptions:
+          - java.lang.IllegalArgumentException
+          - io.codesmith.doc_to_fhir.exceptions.PoisonPillDocumentException
+          - io.github.resilience4j.circuitbreaker.CallNotPermittedException
+          - io.github.resilience4j.bulkhead.BulkheadFullException
+  circuitbreaker:
+    circuit-breaker-aspect-order: 2
+    instances:
+      ollamaVlm:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+        permitted-number-of-calls-in-half-open-state: 2
+        automatic-transition-from-open-to-half-open-enabled: true
+        ignore-exceptions:
+          - java.lang.IllegalArgumentException
+          - io.codesmith.doc_to_fhir.exceptions.PoisonPillDocumentException
+          - io.github.resilience4j.bulkhead.BulkheadFullException
+  bulkhead:
+    bulkhead-aspect-order: 3
+    instances:
+      ollamaVlm:
+        max-concurrent-calls: 2
+        max-wait-duration: 15m
+
 logging:
   level:
     ca.uhn.fhir.context.FhirContext: WARN
     ca.uhn.fhir.util.XmlUtil: WARN
     ca.uhn.fhir.context.support.DefaultProfileValidationSupport: WARN
     ca.uhn.fhir.parser.LenientErrorHandler: ERROR
-
-

@@ -28,7 +28,11 @@ public class ExtractionJsonParser {
         String cleaned = stripCodeFences(rawJson.trim());
 
         try {
-            return jsonMapper.readValue(cleaned, ClinicalExtractionResult.class);
+            ClinicalExtractionResult parsed = jsonMapper.readValue(cleaned, ClinicalExtractionResult.class);
+            if (parsed == null) {
+                return emptyWithWarning(pageNumber, "Model returned null JSON payload");
+            }
+            return parsed;
         } catch (Exception ex) {
             // Fallback: return an empty result with a warning so Tier-2 retry or HITL catches it
             return emptyWithWarning(
@@ -39,21 +43,23 @@ public class ExtractionJsonParser {
     }
 
     private String stripCodeFences(String text) {
-        if (text.startsWith("```")) {
-            int firstNewline = text.indexOf('\n');
-            if (firstNewline != -1) {
-                text = text.substring(firstNewline + 1);
+        // Handle fenced JSON even when extra prose appears before or after the fence
+        int fenceStart = text.indexOf("```");
+        if (fenceStart != -1) {
+            int contentStart = text.indexOf('\n', fenceStart);
+            if (contentStart != -1) {
+                int fenceEnd = text.indexOf("```", contentStart + 1);
+                String inner = fenceEnd != -1
+                        ? text.substring(contentStart + 1, fenceEnd)
+                        : text.substring(contentStart + 1);
+                return inner.trim();
             }
-            if (text.endsWith("```")) {
-                text = text.substring(0, text.length() - 3);
-            }
-            return text.trim();
         }
         // Extract strictly between the outermost '{' and '}' if extra chatter slipped in
         int start = text.indexOf('{');
         int end = text.lastIndexOf('}');
         if (start != -1 && end > start) {
-            return text.substring(start, end + 1);
+            return text.substring(start, end + 1).trim();
         }
         return text;
     }

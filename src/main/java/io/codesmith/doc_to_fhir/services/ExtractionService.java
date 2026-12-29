@@ -1,30 +1,31 @@
 package io.codesmith.doc_to_fhir.services;
 
+import ca.uhn.fhir.context.FhirContext;
 import io.codesmith.doc_to_fhir.dto.ClinicalExtractionResult;
+import io.codesmith.doc_to_fhir.dto.ExtractionProvenance;
+import io.codesmith.doc_to_fhir.dto.ValidationFailureResponse;
 import io.codesmith.doc_to_fhir.dto.ValidationReport;
 import io.codesmith.doc_to_fhir.utils.ClinicalMergeService;
 import io.codesmith.doc_to_fhir.utils.ExtractionJsonParser;
 import io.codesmith.doc_to_fhir.utils.PdfImageRenderer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.hl7.fhir.r4.formats.IParser;
-import org.hl7.fhir.r4.formats.JsonParser;
 import org.hl7.fhir.r4.model.Bundle;
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.reader.tika.TikaDocumentReader;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.util.MimeTypeUtils;
-import tools.jackson.databind.ObjectMapper;
 
-import java.io.IOException;
+import java.security.MessageDigest;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.Semaphore;
 import java.util.stream.IntStream;
 
 /**
@@ -37,14 +38,14 @@ import java.util.stream.IntStream;
 @Slf4j
 public class ExtractionService {
 
-    private final ChatClient fhirExtractorChatClient;
+    private final OllamaVisionGateway ollamaVisionGateway;
     private final ExtractionJsonParser extractionJsonParser;
     private final ClinicalMapperService clinicalMapperService;
     private final FhirValidationService fhirValidationService;
+    private final FhirContext fhirContext;
 
-    // Tune permits to match OLLAMA_NUM_PARALLEL (2 is generally safe on M2 32GB)
-    private static final int MAX_CONCURRENT_LLM_CALLS = 2;
-    private final Semaphore llmConcurrencyLimit = new Semaphore(MAX_CONCURRENT_LLM_CALLS);
+    @Value("${spring.ai.ollama.chat.model:unknown}")
+    private String modelName;
 
 
     public ResponseEntity<?> extractDocument(Resource resource) throws Exception {
@@ -72,9 +73,22 @@ public class ExtractionService {
                                 extractSinglePage(pdfBytes, page, totalPages, fileName, headerContext)))
                         .toList();
 
-                // Await in exact page order (2..N) so merge stays deterministic
-                for (var future : futures) {
-                    pageResults.add(future.get());
+                try {
+                    // Await in exact page order (2..N) so merge stays deterministic
+                    for (var future : futures) {
+                        pageResults.add(future.get());
+                    }
+                } catch (InterruptedException ex) {
+                    futures.forEach(f -> f.cancel(true));
+                    Thread.currentThread().interrupt();
+                    throw ex;
+                } catch (ExecutionException ex) {
+                    futures.forEach(f -> f.cancel(true));
+                    Throwable cause = ex.getCause();
+                    if (cause instanceof Exception e) {
+                        throw e;
+                    }
+                    throw ex;
                 }
             }
         }
@@ -83,48 +97,52 @@ public class ExtractionService {
         ClinicalExtractionResult merged = ClinicalMergeService.merge(pageResults);
         // auditRepository.saveMergedResult(documentId, merged);
 
-        // 4. Map to HL7 FHIR R4 Bundle & validate
-        Bundle bundle = clinicalMapperService.toFhirBundle(merged);
+        // 4. Map to HL7 FHIR R4 Bundle (with Provenance) & validate
+        String sha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(pdfBytes));
+        ExtractionProvenance provenance = new ExtractionProvenance(sha256, fileName, modelName, Instant.now());
+        Bundle bundle = clinicalMapperService.toFhirBundle(merged, provenance);
         ValidationReport report = fhirValidationService.validate(bundle);
 
         // 5. Persist audit/validation report
         // auditRepository.saveValidationReport(documentId, report.valid(), report.issues());
 
         if (report.valid()) {
-            String fhirJson = new JsonParser()
-                    .setOutputStyle(IParser.OutputStyle.PRETTY)
-                    .composeString(bundle);
+            String fhirJson = fhirContext.newJsonParser()
+                    .setPrettyPrint(true)
+                    .encodeResourceToString(bundle);
 
             // auditRepository.saveFhirBundle(documentId, fhirJson);
             return ResponseEntity.ok()
                     .contentType(MediaType.APPLICATION_JSON) // or MediaType.parseMediaType("application/fhir+json")
+                    .header("X-Extraction-Confidence", String.valueOf(merged.confidence()))
                     .body(fhirJson);
         }
 
-        return ResponseEntity.ok(report.issues());
+        log.warn("FHIR validation failed for {} with {} issue(s): {}", fileName, report.issues().size(), report.issues());
+        return ResponseEntity.status(422)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new ValidationFailureResponse(
+                        false,
+                        report.issues(),
+                        merged.confidence(),
+                        merged.warnings()
+                ));
     }
 
     private ClinicalExtractionResult extractSinglePage(byte[] pdfBytes, int pageNumber, int totalPages, String fileName, String headerContext) throws Exception {
 
-        // CPU-bound PDFBox rendering runs outside the Ollama semaphore
+        // CPU-bound PDFBox rendering runs outside the Resilience4j bulkhead
         Resource pageResource = PdfImageRenderer.renderPageAsResource(pdfBytes, pageNumber);
 
-        // Acquire permit only around the Ollama inference call
-        llmConcurrencyLimit.acquire();
-        String rawJson;
-        try {
-            rawJson = fhirExtractorChatClient.prompt()
-                    .user(u -> u
-                            .param("pageNumber", pageNumber)
-                            .param("totalPages", totalPages)
-                            .param("fileName", fileName)
-                            .param("headerContext", headerContext)
-                            .media(MimeTypeUtils.IMAGE_JPEG, pageResource))
-                    .call()
-                    .content();
-        } finally {
-            llmConcurrencyLimit.release();
-        }
+        // Resilience4j @Retry -> @CircuitBreaker -> @Bulkhead guards the Ollama call
+        String rawJson = ollamaVisionGateway.extractPage(
+                pageNumber,
+                totalPages,
+                fileName,
+                headerContext,
+                MimeTypeUtils.IMAGE_JPEG,
+                pageResource
+        );
 
         ClinicalExtractionResult parsed = extractionJsonParser.parse(rawJson, pageNumber);
 

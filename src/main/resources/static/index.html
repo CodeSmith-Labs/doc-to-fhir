@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>doc-to-fhir | Clinical Document Extraction Console</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230d6e7a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/%3E%3Cpolyline points='14 2 14 8 20 8'/%3E%3Cpath d='M9 15h6M12 12v6'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <path d="M9 15h6M12 12v6"/>
+          </svg>
+        </span>
+        <div>
+          <span class="brand-title">doc-to-fhir</span>
+          <span class="brand-sub">Clinical PDF → HL7 FHIR R4</span>
+        </div>
+      </div>
+
+      <form id="tenant-form" class="tenant-control" aria-label="Tenant workspace">
+        <label for="tenant-input">Tenant</label>
+        <input
+          id="tenant-input"
+          name="tenantId"
+          type="text"
+          value="default"
+          maxlength="64"
+          pattern="[A-Za-z0-9._\-]+"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          required
+          aria-describedby="tenant-hint"
+        >
+        <button type="submit" class="btn btn-secondary btn-sm">Apply</button>
+        <span id="tenant-hint" class="visually-hidden">Letters, numbers, dot, underscore, or hyphen. Scopes idempotency and job access.</span>
+      </form>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <div class="sr-live" id="live-status" role="status" aria-live="polite" aria-atomic="true"></div>
+
+    <aside class="sidebar" aria-label="Recent extraction jobs">
+      <section class="card sidebar-card">
+        <div class="section-head">
+          <h2 id="jobs-heading">Recent Jobs</h2>
+          <button type="button" id="refresh-jobs-btn" class="btn btn-ghost btn-sm" aria-label="Refresh job list">Refresh</button>
+        </div>
+
+        <search class="job-search">
+          <label for="job-filter-input" class="visually-hidden">Filter jobs</label>
+          <input
+            id="job-filter-input"
+            type="search"
+            placeholder="Filter by file or status…"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+          >
+        </search>
+
+        <ul id="jobs-list" class="jobs-list" aria-labelledby="jobs-heading">
+          <li class="empty-muted">Loading jobs…</li>
+        </ul>
+      </section>
+    </aside>
+
+    <div class="main-stage">
+      <section class="card upload-card" aria-labelledby="upload-heading">
+        <div class="section-head">
+          <div>
+            <h1 id="upload-heading">Upload Clinical PDF</h1>
+            <p class="subtitle">Submit a PDF document for async page-by-page vision extraction, FHIR R4 mapping, and validation.</p>
+          </div>
+          <span class="badge badge-neutral">POST /api/v1/extractions</span>
+        </div>
+
+        <form id="upload-form" method="POST" action="/api/v1/extractions" enctype="multipart/form-data" novalidate>
+          <div id="dropzone" class="dropzone">
+            <input
+              id="pdf-file-input"
+              name="file"
+              type="file"
+              accept="application/pdf,.pdf"
+              class="visually-hidden"
+              required
+              aria-describedby="upload-help upload-error"
+            >
+            <div class="dropzone-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+              </svg>
+            </div>
+            <p class="dropzone-primary">
+              <label for="pdf-file-input" class="file-link">Choose a PDF file</label>
+              <span> or drag and drop it here</span>
+            </p>
+            <p id="upload-help" class="dropzone-hint">PDF only (up to 50 MB). Identical documents for the same tenant deduplicate automatically via SHA-256.</p>
+            <div id="selected-file-pill" class="selected-file" hidden>
+              <span id="selected-file-name"></span>
+              <span id="selected-file-size" class="muted"></span>
+              <button type="button" id="clear-file-btn" class="btn btn-ghost btn-xs">Clear</button>
+            </div>
+          </div>
+
+          <p id="upload-error" class="inline-alert alert-error" hidden role="alert"></p>
+          <p id="upload-notice" class="inline-alert alert-info" hidden role="status"></p>
+
+          <div class="upload-actions">
+            <button type="submit" id="upload-submit-btn" class="btn btn-primary">
+              <span id="upload-btn-label">Start Extraction</span>
+            </button>
+            <span id="upload-tenant-badge" class="muted text-sm">Tenant: <code>default</code></span>
+          </div>
+        </form>
+      </section>
+
+      <section id="monitor-section" class="card monitor-card" aria-labelledby="monitor-heading" hidden>
+        <div class="monitor-header">
+          <div class="monitor-title-block">
+            <div class="title-row">
+              <h2 id="monitor-heading" tabindex="-1">Document Progress</h2>
+              <span id="job-status-badge" class="badge">PENDING</span>
+              <span id="job-triage-badge" class="badge" hidden></span>
+            </div>
+            <p class="job-meta">
+              <span id="job-filename" class="meta-strong"></span>
+              <span aria-hidden="true">·</span>
+              <code id="job-id-display"></code>
+              <span aria-hidden="true">·</span>
+              <span id="job-updated-at" class="muted"></span>
+            </p>
+          </div>
+
+          <div class="monitor-actions">
+            <label class="polling-pill" for="auto-poll-toggle">
+              <input type="checkbox" id="auto-poll-toggle" checked>
+              <span>Live updates</span>
+            </label>
+            <button type="button" id="refresh-job-btn" class="btn btn-secondary btn-sm">Refresh</button>
+            <button type="button" id="retry-job-btn" class="btn btn-primary btn-sm" hidden>Retry Failed Pages</button>
+          </div>
+        </div>
+
+        <div class="progress-summary">
+          <div class="progress-label-row">
+            <label id="page-progress-label" for="page-progress">Page extraction progress</label>
+            <span id="page-progress-text" class="progress-stat">0 / 0 pages</span>
+          </div>
+          <progress id="page-progress" max="1" value="0"></progress>
+          <div class="kpi-row">
+            <div class="kpi">
+              <span class="kpi-label">Confidence</span>
+              <strong id="kpi-confidence">—</strong>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Retries</span>
+              <strong id="kpi-retries">0</strong>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Warnings</span>
+              <strong id="kpi-warnings">0</strong>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Validation Issues</span>
+              <strong id="kpi-issues">0</strong>
+            </div>
+          </div>
+        </div>
+
+        <section class="stepper-section" aria-labelledby="stepper-heading">
+          <h3 id="stepper-heading" class="visually-hidden">Pipeline stages</h3>
+          <ol id="pipeline-stepper" class="stepper">
+            <li class="step" data-stage="ingest">
+              <span class="step-marker" aria-hidden="true">1</span>
+              <div class="step-content">
+                <span class="step-title">Ingested &amp; Encrypted</span>
+                <span class="step-detail">Waiting…</span>
+              </div>
+            </li>
+            <li class="step" data-stage="claim">
+              <span class="step-marker" aria-hidden="true">2</span>
+              <div class="step-content">
+                <span class="step-title">Worker Claimed</span>
+                <span class="step-detail">Waiting…</span>
+              </div>
+            </li>
+            <li class="step" data-stage="pages">
+              <span class="step-marker" aria-hidden="true">3</span>
+              <div class="step-content">
+                <span class="step-title">Vision Extraction</span>
+                <span class="step-detail">Waiting…</span>
+              </div>
+            </li>
+            <li class="step" data-stage="validate">
+              <span class="step-marker" aria-hidden="true">4</span>
+              <div class="step-content">
+                <span class="step-title">Merge &amp; FHIR Validate</span>
+                <span class="step-detail">Waiting…</span>
+              </div>
+            </li>
+            <li class="step" data-stage="triage">
+              <span class="step-marker" aria-hidden="true">5</span>
+              <div class="step-content">
+                <span class="step-title">Triage Outcome</span>
+                <span class="step-detail">Pending…</span>
+              </div>
+            </li>
+          </ol>
+        </section>
+
+        <div id="job-error-banner" class="inline-alert alert-error" hidden role="alert"></div>
+
+        <div class="tabs-root">
+          <div class="tablist" role="tablist" aria-label="Job inspection views">
+            <button type="button" role="tab" id="tab-pages" aria-selected="true" tabindex="0">Pages</button>
+            <button type="button" role="tab" id="tab-timeline" aria-selected="false" tabindex="-1">Audit Timeline</button>
+            <button type="button" role="tab" id="tab-bundle" aria-selected="false" tabindex="-1">FHIR Bundle</button>
+            <button type="button" role="tab" id="tab-issues" aria-selected="false" tabindex="-1">Issues &amp; Warnings</button>
+          </div>
+
+          <div class="tabpanels">
+            <div role="tabpanel" id="panel-pages" aria-labelledby="tab-pages">
+              <div class="panel-body">
+                <div tabindex="0" role="region" aria-labelledby="pages-table-caption" class="table-wrapper">
+                  <table class="pages-table">
+                    <caption id="pages-table-caption" class="visually-hidden">Per-page extraction status and metrics</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Page</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Confidence</th>
+                        <th scope="col">Latency</th>
+                        <th scope="col">Retries</th>
+                        <th scope="col">PNG Blob</th>
+                        <th scope="col">Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody id="pages-tbody">
+                      <tr><td colspan="7" class="empty-muted">No page records yet.</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div role="tabpanel" id="panel-timeline" aria-labelledby="tab-timeline" hidden="until-found">
+              <div class="panel-body">
+                <ol id="events-timeline" class="timeline">
+                  <li class="empty-muted">No audit events recorded yet.</li>
+                </ol>
+              </div>
+            </div>
+
+            <div role="tabpanel" id="panel-bundle" aria-labelledby="tab-bundle" hidden="until-found">
+              <div class="panel-body">
+                <div class="bundle-toolbar">
+                  <div id="bundle-summary" class="bundle-summary"></div>
+                  <div class="bundle-actions">
+                    <button type="button" id="copy-bundle-btn" class="btn btn-secondary btn-sm" hidden>Copy JSON</button>
+                    <button type="button" id="download-bundle-btn" class="btn btn-primary btn-sm" hidden>Download Bundle</button>
+                  </div>
+                </div>
+                <p id="bundle-empty-msg" class="empty-muted">No validated FHIR R4 bundle is available yet.</p>
+                <figure id="bundle-viewer" class="code-figure" hidden>
+                  <figcaption id="bundle-caption" class="visually-hidden">Validated FHIR R4 Collection Bundle JSON</figcaption>
+                  <pre role="region" aria-labelledby="bundle-caption" tabindex="0"><code id="bundle-code"></code></pre>
+                </figure>
+              </div>
+            </div>
+
+            <div role="tabpanel" id="panel-issues" aria-labelledby="tab-issues" hidden="until-found">
+              <div class="panel-body issues-grid">
+                <div>
+                  <h3>Extraction Warnings</h3>
+                  <ul id="warnings-list" class="detail-list">
+                    <li class="empty-muted">No warnings.</li>
+                  </ul>
+                </div>
+                <div>
+                  <h3>FHIR Validation Issues</h3>
+                  <ul id="validation-issues-list" class="detail-list">
+                    <li class="empty-muted">No validation issues.</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="empty-monitor-state" class="card empty-stage">
+        <h2>Select or upload a document to inspect progress</h2>
+        <p class="muted">Track every stage in real time—from SHA-256 deduplication and AES-256 blob encryption to per-page Ollama extraction, audit events, retries, and validated HL7 FHIR R4 Bundle output.</p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
