@@ -8,6 +8,13 @@ spring:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/mydatabase}
     username: ${SPRING_DATASOURCE_USERNAME:myuser}
     password: ${SPRING_DATASOURCE_PASSWORD:secret}
+    hikari:
+      pool-name: doc-to-fhir-pool
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:15}
+      minimum-idle: ${DB_POOL_MIN_IDLE:5}
+      connection-timeout: ${DB_POOL_CONNECTION_TIMEOUT_MS:5000}
+      idle-timeout: ${DB_POOL_IDLE_TIMEOUT_MS:300000}
+      max-lifetime: ${DB_POOL_MAX_LIFETIME_MS:1800000}
   servlet:
     multipart:
       max-file-size: 50MB
@@ -182,3 +189,5 @@ logging:
             XmlUtil: WARN
           parser:
             LenientErrorHandler: ERROR
+          validation:
+            FhirValidator: WARN

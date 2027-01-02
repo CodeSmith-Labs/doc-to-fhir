@@ -17,7 +17,7 @@ public record ReviewCorrections(
     public boolean hasAny() {
         boolean hasMrn = patientMrn != null && !patientMrn.isBlank();
         boolean hasDob = patientDob != null && !patientDob.isBlank();
-        boolean hasObs = observations != null && observations.stream().anyMatch(ObservationFix::hasAny);
+        boolean hasObs = observations != null && observations.stream().anyMatch(obs -> obs != null && obs.hasAny());
         return hasMrn || hasDob || hasObs;
     }
 

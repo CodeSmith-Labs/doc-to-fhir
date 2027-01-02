@@ -79,3 +79,12 @@ groups:
         annotations:
           summary: "Ollama VLM bulkhead saturated for 5m"
           description: "All concurrent permits in the ollamaVlm bulkhead have been occupied continuously for 5 minutes."
+
+      - alert: DbPoolPendingConnections
+        expr: hikaricp_connections_pending{application="doc-to-fhir"} > 2
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "HikariCP database connections are queueing"
+          description: "More than 2 threads have been waiting for a PostgreSQL connection for over 2 minutes. Consider tuning DB_POOL_MAX_SIZE or scaling read replicas."

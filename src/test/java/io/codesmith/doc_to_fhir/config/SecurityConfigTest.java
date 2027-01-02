@@ -5,6 +5,7 @@ import io.codesmith.doc_to_fhir.controllers.GlobalExceptionHandler;
 import io.codesmith.doc_to_fhir.domain.JobStatus;
 import io.codesmith.doc_to_fhir.domain.TriageOutcome;
 import io.codesmith.doc_to_fhir.dto.JobStatusResponse;
+import io.codesmith.doc_to_fhir.services.ExtractionEventStreamService;
 import io.codesmith.doc_to_fhir.services.ExtractionJobService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,6 +40,9 @@ class SecurityConfigTest {
 
     @MockitoBean
     private ExtractionJobService jobService;
+
+    @MockitoBean
+    private ExtractionEventStreamService eventStreamService;
 
     @MockitoBean
     private JwtDecoder jwtDecoder;
@@ -101,5 +105,24 @@ class SecurityConfigTest {
                 .andExpect(jsonPath("$.tenantId").value("acme-health"));
 
         verify(jobService).getStatus("acme-health", jobId);
+    }
+
+    @Test
+    void enforcesAuthOnSseStreamEndpoint() throws Exception {
+        mockMvc.perform(get("/api/v1/extractions/stream"))
+                .andExpect(status().isUnauthorized());
+
+        org.springframework.web.servlet.mvc.method.annotation.SseEmitter emitter =
+                new org.springframework.web.servlet.mvc.method.annotation.SseEmitter(1_000L);
+        emitter.complete();
+        when(eventStreamService.subscribe("acme-health")).thenReturn(emitter);
+
+        mockMvc.perform(get("/api/v1/extractions/stream")
+                        .with(jwt()
+                                .authorities(new SimpleGrantedAuthority("SCOPE_extractions:read"))
+                                .jwt(j -> j.subject("user-1").claim("tenant_id", "acme-health"))))
+                .andExpect(status().isOk());
+
+        verify(eventStreamService).subscribe("acme-health");
     }
 }

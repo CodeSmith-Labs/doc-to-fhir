@@ -141,8 +141,8 @@ public class ReviewCorrectionService {
                     if (notBlank(fix.code())) {
                         String code = fix.code().trim();
                         String oldCode = obs.getCode().getCoding().stream()
-                                .filter(c -> LOINC_SYSTEM.equals(c.getSystem()))
-                                .map(Coding::getCode)
+                                .filter(c -> c != null && LOINC_SYSTEM.equals(c.getSystem()))
+                                .map(c -> c.getCode())
                                 .findFirst()
                                 .orElse(null);
                         boolean alreadyCoded = oldCode != null;

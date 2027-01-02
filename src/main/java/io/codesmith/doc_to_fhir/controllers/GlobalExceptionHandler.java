@@ -4,14 +4,18 @@ import io.codesmith.doc_to_fhir.exceptions.ConflictException;
 import io.codesmith.doc_to_fhir.exceptions.ResourceNotFoundException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import jakarta.servlet.http.HttpServletResponse;
 import java.util.Map;
 
 @RestControllerAdvice
@@ -55,8 +59,23 @@ public class GlobalExceptionHandler {
                 .body(Map.of("error", "Uploaded file exceeds the maximum allowed size."));
     }
 
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public void handleAsyncDisconnect(AsyncRequestNotUsableException ex) {
+        log.debug("Async client disconnected from stream: {}", ex.getMessage());
+    }
+
+    @ExceptionHandler(AsyncRequestTimeoutException.class)
+    public void handleAsyncTimeout(AsyncRequestTimeoutException ex) {
+        log.debug("Async stream timed out: {}", ex.getMessage());
+    }
+
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<Map<String, String>> handleUnexpected(Exception ex) {
+    public ResponseEntity<Map<String, String>> handleUnexpected(Exception ex, HttpServletResponse response) {
+        if (response != null && (response.isCommitted()
+                || (response.getContentType() != null && response.getContentType().startsWith(MediaType.TEXT_EVENT_STREAM_VALUE)))) {
+            log.debug("Ignoring error on committed/SSE response type={}", ex.getClass().getSimpleName());
+            return null;
+        }
         log.error("Unhandled extraction error type={}", ex.getClass().getSimpleName());
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(Map.of("error", "Document extraction failed."));

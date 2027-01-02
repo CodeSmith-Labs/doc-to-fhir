@@ -11,6 +11,7 @@ import io.codesmith.doc_to_fhir.dto.JobAcceptedResponse;
 import io.codesmith.doc_to_fhir.dto.JobStatusResponse;
 import io.codesmith.doc_to_fhir.exceptions.ConflictException;
 import io.codesmith.doc_to_fhir.exceptions.ResourceNotFoundException;
+import io.codesmith.doc_to_fhir.services.ExtractionEventStreamService;
 import io.codesmith.doc_to_fhir.services.ExtractionJobService;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
@@ -35,8 +36,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ExtractionV1ControllerTest {
 
     private final ExtractionJobService jobService = mock(ExtractionJobService.class);
+    private final ExtractionEventStreamService eventStreamService = mock(ExtractionEventStreamService.class);
     private final MockMvc mockMvc = MockMvcBuilders
-            .standaloneSetup(new ExtractionV1Controller(jobService, new TenantContextResolver()))
+            .standaloneSetup(new ExtractionV1Controller(jobService, eventStreamService, new TenantContextResolver()))
             .setControllerAdvice(new GlobalExceptionHandler())
             .build();
 

@@ -53,7 +53,10 @@ public class FhirValidationService {
                 externalSystemSupport
         );
         FhirInstanceValidator instanceValidator = new FhirInstanceValidator(supportChain);
-        this.validator = ctx.newValidator().registerValidatorModule(instanceValidator);
+        this.validator = ctx.newValidator()
+                .setValidateAgainstStandardSchema(false)
+                .setValidateAgainstStandardSchematron(false)
+                .registerValidatorModule(instanceValidator);
     }
 
     private static final class OfflineExternalCodeSystemSupport extends BaseValidationSupport {

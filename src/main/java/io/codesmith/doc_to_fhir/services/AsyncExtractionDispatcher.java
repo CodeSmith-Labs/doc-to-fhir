@@ -83,7 +83,11 @@ public class AsyncExtractionDispatcher {
     @PreDestroy
     void stopConsumers() {
         running = false;
-        backgroundThreads.forEach(Thread::interrupt);
+        for (Thread thread : backgroundThreads) {
+            if (thread != null) {
+                thread.interrupt();
+            }
+        }
     }
 
     public void dispatch(UUID jobId) {

@@ -1,5 +1,6 @@
 const API_BASE = '/api/v1/extractions';
-const POLL_INTERVAL_MS = 1800;
+const POLL_ACTIVE_MS = 2000;
+const POLL_IDLE_MS = 10000;
 const TENANT_KEY = 'doc-to-fhir.tenant';
 
 const STATUS_LABELS = {
@@ -28,6 +29,9 @@ const EVENT_LABELS = {
   JOB_FAILED: 'Processing failed',
   JOB_DLQ: 'Document could not be processed',
   JOB_RETRY_REQUESTED: 'Retry requested',
+  JOB_LEASE_RECOVERED: 'Recovered after interruption',
+  DELIVERY_SUCCEEDED: 'Delivered to destination',
+  DELIVERY_FAILED: 'Delivery failed',
 };
 
 const CATEGORY_LABELS = {
@@ -50,6 +54,12 @@ const state = {
   bundleJobId: null,
   obsCategory: 'all',
   pollTimer: null,
+  pollInFlight: false,
+  sseController: null,
+  sseConnected: false,
+  sseReconnectTimer: null,
+  sseRetryMs: 2000,
+  sseDebounceTimer: null,
   selectedFile: null,
   lastStatusKey: '',
   queueFilter: 'all',
@@ -375,6 +385,7 @@ els.tenantForm.addEventListener('submit', async (e) => {
   }
   els.tenantInput.removeAttribute('aria-invalid');
   saveTenant(raw);
+  disconnectEventStream();
   stopPolling();
   closePagePreview();
   clearReviewSource();
@@ -385,6 +396,9 @@ els.tenantForm.addEventListener('submit', async (e) => {
   state.bundleJobId = null;
   renderMonitorVisibility();
   await loadJobs();
+  if (els.autoPollToggle.checked && !document.hidden) {
+    connectEventStream();
+  }
   showToast(`Switched to workspace "${raw}"`, 'info');
 });
 
@@ -535,10 +549,26 @@ els.reviewNextPageBtn.addEventListener('click', () => {
 els.refreshJobBtn.addEventListener('click', () => refreshSelectedJob(false));
 
 els.autoPollToggle.addEventListener('change', () => {
-  if (els.autoPollToggle.checked && state.selectedJob && !isTerminal(state.selectedJob.status)) {
-    schedulePolling();
+  if (els.autoPollToggle.checked) {
+    connectEventStream();
+    schedulePolling(0);
   } else {
+    disconnectEventStream();
     stopPolling();
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && els.autoPollToggle.checked) {
+    if (!state.sseConnected) connectEventStream();
+    refreshNowAndReschedule();
+  }
+});
+
+window.addEventListener('focus', () => {
+  if (!document.hidden && els.autoPollToggle.checked) {
+    if (!state.sseConnected) connectEventStream();
+    refreshNowAndReschedule();
   }
 });
 
@@ -872,11 +902,14 @@ async function submitReview(action) {
   }
 }
 
-async function loadJobs() {
+async function loadJobs(options = {}) {
+  const { silent = false, skipSelectedRefresh = false } = options;
   try {
-    const res = await fetch(API_BASE, { headers: headers() });
+    const res = await fetch(API_BASE, { headers: headers(), cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    state.jobs = await res.json();
+    const latestJobs = await res.json();
+    const prevSelected = state.selectedJob;
+    state.jobs = latestJobs;
     updateWorkspaceMetrics();
     renderJobsList();
     if (!state.selectedJobId && state.jobs.length > 0) {
@@ -887,13 +920,28 @@ async function loadJobs() {
       await refreshSelectedJob(false);
     } else if (state.jobs.length === 0) {
       els.uploadDrawer.open = true;
+    } else if (silent && !skipSelectedRefresh && state.selectedJobId) {
+      const updatedSummary = state.jobs.find((j) => j.jobId === state.selectedJobId);
+      const changed = updatedSummary && (!prevSelected
+        || updatedSummary.status !== prevSelected.status
+        || updatedSummary.triageOutcome !== prevSelected.triageOutcome
+        || updatedSummary.completedPages !== prevSelected.completedPages
+        || updatedSummary.totalPages !== prevSelected.totalPages
+        || updatedSummary.updatedAt !== prevSelected.updatedAt);
+      if (changed || (updatedSummary && !isTerminal(updatedSummary.status))) {
+        await refreshSelectedJob(Boolean(updatedSummary && updatedSummary.status !== prevSelected?.status && updatedSummary.triageOutcome !== prevSelected?.triageOutcome));
+      }
     }
+    schedulePolling();
   } catch (err) {
-    els.jobsList.textContent = '';
-    const li = document.createElement('li');
-    li.className = 'empty-muted';
-    li.textContent = `Could not load documents (${err.message}).`;
-    els.jobsList.append(li);
+    if (!silent) {
+      els.jobsList.textContent = '';
+      const li = document.createElement('li');
+      li.className = 'empty-muted';
+      li.textContent = `Could not load documents (${err.message}).`;
+      els.jobsList.append(li);
+    }
+    schedulePolling();
   }
 }
 
@@ -991,10 +1039,142 @@ function stopPolling() {
   }
 }
 
-function schedulePolling() {
+function disconnectEventStream() {
+  if (state.sseReconnectTimer) {
+    clearTimeout(state.sseReconnectTimer);
+    state.sseReconnectTimer = null;
+  }
+  if (state.sseDebounceTimer) {
+    clearTimeout(state.sseDebounceTimer);
+    state.sseDebounceTimer = null;
+  }
+  if (state.sseController) {
+    const ctrl = state.sseController;
+    state.sseController = null;
+    ctrl.abort();
+  }
+  state.sseConnected = false;
+}
+
+function scheduleSseReconnect() {
+  if (state.sseReconnectTimer || !els.autoPollToggle.checked || document.hidden) return;
+  const delay = state.sseRetryMs;
+  state.sseRetryMs = Math.min(state.sseRetryMs * 2, 30000);
+  state.sseReconnectTimer = setTimeout(() => {
+    state.sseReconnectTimer = null;
+    connectEventStream();
+  }, delay);
+}
+
+function handleSseEvent(eventName, rawData) {
+  if (eventName === 'connected') {
+    state.sseConnected = true;
+    state.sseRetryMs = 2000;
+    stopPolling();
+    return;
+  }
+  if (eventName !== 'job-update') return;
+  let data = null;
+  try {
+    data = JSON.parse(rawData);
+  } catch {
+    data = null;
+  }
+  if (state.sseDebounceTimer) {
+    clearTimeout(state.sseDebounceTimer);
+  }
+  state.sseDebounceTimer = setTimeout(async () => {
+    state.sseDebounceTimer = null;
+    if (!els.autoPollToggle.checked || document.hidden) return;
+    const targetsSelected = Boolean(data?.jobId && data.jobId === state.selectedJobId);
+    await loadJobs({ silent: true, skipSelectedRefresh: targetsSelected });
+    if (targetsSelected) {
+      const terminalChange = data.eventType === 'JOB_COMPLETED'
+        || data.eventType === 'JOB_NEEDS_REVIEW'
+        || data.eventType === 'REVIEW_APPROVED'
+        || data.eventType === 'REVIEW_REJECTED';
+      await refreshSelectedJob(terminalChange);
+    }
+  }, 150);
+}
+
+async function connectEventStream() {
+  if (state.sseController || !els.autoPollToggle.checked || document.hidden) return;
+  const controller = new AbortController();
+  state.sseController = controller;
+
+  try {
+    const res = await fetch(`${API_BASE}/stream`, {
+      headers: { ...headers(), Accept: 'text/event-stream' },
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`SSE HTTP ${res.status}`);
+    }
+
+    state.sseConnected = true;
+    state.sseRetryMs = 2000;
+    stopPolling();
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (!controller.signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() || '';
+      for (const block of blocks) {
+        let eventName = 'message';
+        const dataLines = [];
+        for (const line of block.split(/\r?\n/)) {
+          if (line.startsWith('event:')) eventName = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+        }
+        if (dataLines.length > 0) {
+          handleSseEvent(eventName, dataLines.join('\n'));
+        }
+      }
+    }
+  } catch (err) {
+    if (controller.signal.aborted) return;
+  } finally {
+    if (state.sseController === controller) {
+      state.sseController = null;
+      state.sseConnected = false;
+      schedulePolling();
+      scheduleSseReconnect();
+    }
+  }
+}
+
+function hasAnyActiveJob() {
+  return state.jobs.some((j) => j.status === 'PENDING' || j.status === 'PROCESSING');
+}
+
+function schedulePolling(overrideDelayMs) {
   stopPolling();
-  if (!els.autoPollToggle.checked || !state.selectedJobId) return;
-  state.pollTimer = setTimeout(() => refreshSelectedJob(false), POLL_INTERVAL_MS);
+  if (!els.autoPollToggle.checked || document.hidden) return;
+  if (state.sseConnected && overrideDelayMs === undefined) return;
+  const delay = overrideDelayMs !== undefined
+    ? overrideDelayMs
+    : (hasAnyActiveJob() ? POLL_ACTIVE_MS : POLL_IDLE_MS);
+  state.pollTimer = setTimeout(() => refreshNowAndReschedule(), delay);
+}
+
+async function refreshNowAndReschedule() {
+  if (!els.autoPollToggle.checked || document.hidden || state.pollInFlight) return;
+  stopPolling();
+  state.pollInFlight = true;
+  try {
+    await loadJobs({ silent: true });
+  } finally {
+    state.pollInFlight = false;
+    schedulePolling();
+  }
 }
 
 function renderMonitorVisibility() {
@@ -1011,9 +1191,9 @@ async function refreshSelectedJob(resetBundleView) {
   const jobId = state.selectedJobId;
   try {
     const [jobRes, pagesRes, eventsRes] = await Promise.all([
-      fetch(`${API_BASE}/${jobId}`, { headers: headers() }),
-      fetch(`${API_BASE}/${jobId}/pages`, { headers: headers() }),
-      fetch(`${API_BASE}/${jobId}/events`, { headers: headers() }),
+      fetch(`${API_BASE}/${jobId}`, { headers: headers(), cache: 'no-store' }),
+      fetch(`${API_BASE}/${jobId}/pages`, { headers: headers(), cache: 'no-store' }),
+      fetch(`${API_BASE}/${jobId}/events`, { headers: headers(), cache: 'no-store' }),
     ]);
 
     if (!jobRes.ok) throw new Error(`Document lookup failed (HTTP ${jobRes.status})`);
@@ -1025,7 +1205,7 @@ async function refreshSelectedJob(resetBundleView) {
 
     if (state.selectedJobId !== jobId) return;
 
-    const statusKey = `${job.jobId}:${job.status}:${job.completedPages}:${job.totalPages}:${job.triageOutcome}`;
+    const statusKey = `${job.jobId}:${job.status}:${job.completedPages}:${job.totalPages}:${job.triageOutcome}:${job.updatedAt}:${events.length}`;
     if (state.lastStatusKey && state.lastStatusKey !== statusKey) {
       announce(`${job.filename} is now ${humanLabel(job.status)}.`);
     }
@@ -1055,15 +1235,10 @@ async function refreshSelectedJob(resetBundleView) {
       resetBundleUi();
     }
     await maybeLoadBundle(job);
-
-    if (!isTerminal(job.status)) {
-      schedulePolling();
-    } else {
-      stopPolling();
-    }
+    schedulePolling();
   } catch (err) {
-    stopPolling();
     showInline(els.jobErrorBanner, err.message || 'Failed to load document status.');
+    schedulePolling();
   }
 }
 
@@ -1835,3 +2010,4 @@ async function maybeLoadBundle(job) {
 
 saveTenant(state.tenantId);
 loadJobs();
+connectEventStream();

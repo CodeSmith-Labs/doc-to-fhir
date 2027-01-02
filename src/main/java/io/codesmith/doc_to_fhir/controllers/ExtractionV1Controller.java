@@ -6,6 +6,7 @@ import io.codesmith.doc_to_fhir.dto.ExtractionPageResponse;
 import io.codesmith.doc_to_fhir.dto.JobAcceptedResponse;
 import io.codesmith.doc_to_fhir.dto.JobStatusResponse;
 import io.codesmith.doc_to_fhir.dto.ReviewDecisionRequest;
+import io.codesmith.doc_to_fhir.services.ExtractionEventStreamService;
 import io.codesmith.doc_to_fhir.services.ExtractionJobService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -15,6 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -31,6 +33,7 @@ public class ExtractionV1Controller {
     private static final MediaType FHIR_JSON = MediaType.parseMediaType("application/fhir+json");
 
     private final ExtractionJobService extractionJobService;
+    private final ExtractionEventStreamService eventStreamService;
     private final TenantContextResolver tenantContextResolver;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -53,6 +56,12 @@ public class ExtractionV1Controller {
     public ResponseEntity<List<JobStatusResponse>> listJobs(
             @RequestHeader(value = "X-Tenant-Id", required = false) String tenantHeader) {
         return ResponseEntity.ok(extractionJobService.listJobs(normalizeTenant(tenantHeader)));
+    }
+
+    @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter streamEvents(
+            @RequestHeader(value = "X-Tenant-Id", required = false) String tenantHeader) {
+        return eventStreamService.subscribe(normalizeTenant(tenantHeader));
     }
 
     @GetMapping("/{jobId}")
