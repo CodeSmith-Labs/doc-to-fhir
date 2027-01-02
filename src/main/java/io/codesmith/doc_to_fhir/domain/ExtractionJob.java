@@ -74,6 +74,18 @@ public class ExtractionJob {
     @Column(name = "retry_count", nullable = false)
     private int retryCount;
 
+    @Column(name = "locked_by", length = 128)
+    private String lockedBy;
+
+    @Column(name = "heartbeat_at")
+    private OffsetDateTime heartbeatAt;
+
+    @Column(name = "delivery_status", length = 32)
+    private String deliveryStatus;
+
+    @Column(name = "delivered_at")
+    private OffsetDateTime deliveredAt;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 

@@ -1,0 +1,22 @@
+# Production profile: enforces OAuth2 JWT auth, PHI-safe logging, and S3 storage.
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OAUTH2_ISSUER_URI}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+doc-to-fhir:
+  security:
+    enabled: true
+  storage:
+    type: s3
+  delivery:
+    webhook-url: ${DELIVERY_WEBHOOK_URL:}
+    webhook-secret: ${DELIVERY_WEBHOOK_SECRET:}
+    fhir-server-url: ${DELIVERY_FHIR_SERVER_URL:}
+    fhir-bearer-token: ${DELIVERY_FHIR_BEARER_TOKEN:}

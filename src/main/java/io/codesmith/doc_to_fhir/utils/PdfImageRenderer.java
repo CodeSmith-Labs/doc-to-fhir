@@ -62,21 +62,50 @@ public class PdfImageRenderer {
     }
 
     /**
+     * Validates a PDF before processing: rejects encrypted/empty PDFs and enforces a page-count cap.
+     * Returns the verified page count.
+     */
+    public static int preflight(Path pdfFile, int maxPages) throws IOException {
+        try (PDDocument document = Loader.loadPDF(pdfFile.toFile())) {
+            if (document.isEncrypted()) {
+                throw new IOException("PDF is password-protected or encrypted.");
+            }
+            int pages = document.getNumberOfPages();
+            if (pages <= 0) {
+                throw new IOException("PDF contains no pages.");
+            }
+            if (maxPages > 0 && pages > maxPages) {
+                throw new IOException("PDF exceeds maximum allowed page count (%d > %d)."
+                        .formatted(pages, maxPages));
+            }
+            return pages;
+        }
+    }
+
+    /**
+     * Renders a single 1-based page from an already-open PDDocument into PNG bytes.
+     * Callers must synchronize access if multiple threads share the same PDDocument.
+     */
+    public static byte[] renderPageAsPngBytes(PDDocument document, int pageNumber) throws IOException {
+        int pageIndex = pageNumber - 1;
+        if (pageIndex < 0 || pageIndex >= document.getNumberOfPages()) {
+            throw new IllegalArgumentException(
+                    "Invalid pageNumber %d for PDF with %d pages"
+                            .formatted(pageNumber, document.getNumberOfPages()));
+        }
+        PDFRenderer renderer = new PDFRenderer(document);
+        BufferedImage image = renderer.renderImageWithDPI(pageIndex, DEFAULT_DPI, ImageType.RGB);
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", baos);
+        return baos.toByteArray();
+    }
+
+    /**
      * Renders a single 1-based page from a PDF file on disk into PNG bytes.
      */
     public static byte[] renderPageAsPngBytes(Path pdfFile, int pageNumber) throws IOException {
         try (PDDocument document = Loader.loadPDF(pdfFile.toFile())) {
-            int pageIndex = pageNumber - 1;
-            if (pageIndex < 0 || pageIndex >= document.getNumberOfPages()) {
-                throw new IllegalArgumentException(
-                        "Invalid pageNumber %d for PDF with %d pages"
-                                .formatted(pageNumber, document.getNumberOfPages()));
-            }
-            PDFRenderer renderer = new PDFRenderer(document);
-            BufferedImage image = renderer.renderImageWithDPI(pageIndex, DEFAULT_DPI, ImageType.RGB);
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            ImageIO.write(image, "png", baos);
-            return baos.toByteArray();
+            return renderPageAsPngBytes(document, pageNumber);
         }
     }
 

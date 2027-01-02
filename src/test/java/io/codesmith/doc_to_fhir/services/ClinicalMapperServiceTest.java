@@ -63,6 +63,9 @@ class ClinicalMapperServiceTest {
                         new ObservationItem("Blood Culture", null, "No growth at 48 hours", null, null, null, "2026-12-21", 0.9),
                         new ObservationItem("Chest Radiograph (PA & Lateral)", null, "Mild vascular congestion", null, null, null, "2026-12-21", 0.9),
                         new ObservationItem("12-Lead Electrocardiogram (ECG)", null, "Sinus rhythm", null, null, null, "2026-12-21", 0.9),
+                        new ObservationItem("General Appearance", null, "Alert and oriented", null, null, null, "2026-12-21", 0.9),
+                        new ObservationItem("Mitral regurgitation", null, "Mild", null, null, null, "2026-12-22", 0.9),
+                        new ObservationItem("Sinus rhythm", null, "Regular", null, null, null, "2026-12-21", 0.9),
                         new ObservationItem("Custom Panel", "LOC123", 42, "widgets/mL", ">= 10", null, "2026-12-20", 0.85)
                 ),
                 List.of(
@@ -89,7 +92,7 @@ class ClinicalMapperServiceTest {
         assertEquals(1, roleCount);
 
         List<Observation> bpPanels = bundle.getEntry().stream()
-                .map(Bundle.BundleEntryComponent::getResource)
+                .map(e -> e.getResource())
                 .filter(Observation.class::isInstance)
                 .map(Observation.class::cast)
                 .filter(o -> o.getCode().hasCoding() && "85354-9".equals(o.getCode().getCodingFirstRep().getCode()))
@@ -98,7 +101,7 @@ class ClinicalMapperServiceTest {
         assertInstanceOf(StringType.class, bpPanels.get(2).getComponentFirstRep().getValue());
 
         Observation glucose = bundle.getEntry().stream()
-                .map(Bundle.BundleEntryComponent::getResource)
+                .map(e -> e.getResource())
                 .filter(Observation.class::isInstance)
                 .map(Observation.class::cast)
                 .filter(o -> "Glucose".equals(o.getCode().getText()))
@@ -107,7 +110,7 @@ class ClinicalMapperServiceTest {
         assertEquals("http://unitsofmeasure.org", ((Quantity) glucose.getValue()).getSystem());
 
         Observation custom = bundle.getEntry().stream()
-                .map(Bundle.BundleEntryComponent::getResource)
+                .map(e -> e.getResource())
                 .filter(Observation.class::isInstance)
                 .map(Observation.class::cast)
                 .filter(o -> "Custom Panel".equals(o.getCode().getText()))
@@ -117,7 +120,7 @@ class ClinicalMapperServiceTest {
         assertEquals("widgets/mL", ((Quantity) custom.getValue()).getUnit());
 
         List<Condition> conditions = bundle.getEntry().stream()
-                .map(Bundle.BundleEntryComponent::getResource)
+                .map(e -> e.getResource())
                 .filter(Condition.class::isInstance)
                 .map(Condition.class::cast)
                 .toList();
@@ -125,7 +128,7 @@ class ClinicalMapperServiceTest {
         assertFalse(conditions.get(1).hasClinicalStatus());
 
         MedicationStatement med = bundle.getEntry().stream()
-                .map(Bundle.BundleEntryComponent::getResource)
+                .map(e -> e.getResource())
                 .filter(MedicationStatement.class::isInstance)
                 .map(MedicationStatement.class::cast)
                 .findFirst().orElseThrow();
@@ -133,13 +136,13 @@ class ClinicalMapperServiceTest {
         assertEquals("mg", med.getDosageFirstRep().getDoseAndRateFirstRep().getDoseQuantity().getCode());
 
         assertTrue(bundle.getEntry().stream()
-                .map(Bundle.BundleEntryComponent::getResource)
+                .map(e -> e.getResource())
                 .filter(DomainResource.class::isInstance)
                 .map(DomainResource.class::cast)
                 .allMatch(r -> r.hasText() && r.getText().getStatus() == Narrative.NarrativeStatus.GENERATED));
 
         Observation egfr = bundle.getEntry().stream()
-                .map(Bundle.BundleEntryComponent::getResource)
+                .map(e -> e.getResource())
                 .filter(Observation.class::isInstance)
                 .map(Observation.class::cast)
                 .filter(o -> "eGFR".equals(o.getCode().getText()))
@@ -179,6 +182,9 @@ class ClinicalMapperServiceTest {
 
         assertEquals("imaging", findObs(bundle, "Chest Radiograph (PA & Lateral)").getCategoryFirstRep().getCodingFirstRep().getCode());
         assertEquals("procedure", findObs(bundle, "12-Lead Electrocardiogram (ECG)").getCategoryFirstRep().getCodingFirstRep().getCode());
+        assertEquals("exam", findObs(bundle, "General Appearance").getCategoryFirstRep().getCodingFirstRep().getCode());
+        assertEquals("imaging", findObs(bundle, "Mitral regurgitation").getCategoryFirstRep().getCodingFirstRep().getCode());
+        assertEquals("procedure", findObs(bundle, "Sinus rhythm").getCategoryFirstRep().getCodingFirstRep().getCode());
 
         // Un-coded symptom conditions enriched with ICD-10-CM
         assertEquals("R06.02", findCondition(bundle, "Progressive exertional dyspnea").getCode().getCodingFirstRep().getCode());
@@ -187,7 +193,7 @@ class ClinicalMapperServiceTest {
 
         // Potassium Chloride dosage UCUM + RxNorm + note extracted from timing
         MedicationStatement kcl = bundle.getEntry().stream()
-                .map(Bundle.BundleEntryComponent::getResource)
+                .map(e -> e.getResource())
                 .filter(MedicationStatement.class::isInstance)
                 .map(MedicationStatement.class::cast)
                 .filter(m -> "Potassium Chloride".equals(m.getMedicationCodeableConcept().getText()))
@@ -199,7 +205,7 @@ class ClinicalMapperServiceTest {
 
         // Azithromycin RxNorm + structured boundsDuration from "QD for 5 days"
         MedicationStatement azithro = bundle.getEntry().stream()
-                .map(Bundle.BundleEntryComponent::getResource)
+                .map(e -> e.getResource())
                 .filter(MedicationStatement.class::isInstance)
                 .map(MedicationStatement.class::cast)
                 .filter(m -> "Azithromycin".equals(m.getMedicationCodeableConcept().getText()))
@@ -212,7 +218,7 @@ class ClinicalMapperServiceTest {
 
         // Provenance resource linked to all other entries
         Provenance provenance = bundle.getEntry().stream()
-                .map(Bundle.BundleEntryComponent::getResource)
+                .map(e -> e.getResource())
                 .filter(Provenance.class::isInstance)
                 .map(Provenance.class::cast)
                 .findFirst().orElseThrow();
@@ -226,7 +232,7 @@ class ClinicalMapperServiceTest {
 
     private Observation findObsByLoinc(Bundle bundle, String loincCode) {
         return bundle.getEntry().stream()
-                .map(Bundle.BundleEntryComponent::getResource)
+                .map(e -> e.getResource())
                 .filter(Observation.class::isInstance)
                 .map(Observation.class::cast)
                 .filter(o -> o.getCode().getCoding().stream().anyMatch(c -> loincCode.equals(c.getCode())))
@@ -235,7 +241,7 @@ class ClinicalMapperServiceTest {
 
     private Condition findCondition(Bundle bundle, String text) {
         return bundle.getEntry().stream()
-                .map(Bundle.BundleEntryComponent::getResource)
+                .map(e -> e.getResource())
                 .filter(Condition.class::isInstance)
                 .map(Condition.class::cast)
                 .filter(c -> text.equals(c.getCode().getText()))
@@ -244,7 +250,7 @@ class ClinicalMapperServiceTest {
 
     private Observation findObs(Bundle bundle, String text) {
         return bundle.getEntry().stream()
-                .map(Bundle.BundleEntryComponent::getResource)
+                .map(e -> e.getResource())
                 .filter(Observation.class::isInstance)
                 .map(Observation.class::cast)
                 .filter(o -> text.equals(o.getCode().getText()))
@@ -263,7 +269,7 @@ class ClinicalMapperServiceTest {
         );
         Bundle bundle = mapper.toFhirBundle(input);
         Observation obs = bundle.getEntry().stream()
-                .map(Bundle.BundleEntryComponent::getResource)
+                .map(e -> e.getResource())
                 .filter(Observation.class::isInstance)
                 .map(Observation.class::cast)
                 .findFirst().orElseThrow();

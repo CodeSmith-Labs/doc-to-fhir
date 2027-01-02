@@ -1,0 +1,325 @@
+{
+  "uid": "doc-to-fhir-overview",
+  "title": "doc-to-fhir — Clinical Extraction Overview",
+  "description": "Production metrics for async PDF ingestion, page vision extraction, FHIR R4 validation, Resilience4j guards, and JVM/DB runtime.",
+  "tags": ["doc-to-fhir", "fhir", "ollama", "resilience4j"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "tenant",
+        "label": "Tenant",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(doc_to_fhir_jobs_submitted_total, tenant)",
+        "includeAll": true,
+        "multi": true,
+        "current": { "text": "All", "value": "$__all" },
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Service Health & Extraction Throughput",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Service Status",
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "max(up{job=\"doc-to-fhir\"})", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "none" }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Active Jobs",
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "doc_to_fhir_jobs_active", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }, { "color": "orange", "value": 5 }, { "color": "red", "value": 15 }] }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "area" }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Auto-Approval Rate",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "100 * sum(increase(doc_to_fhir_jobs_completed_total{tenant=~\"$tenant\",triage=\"AUTO_APPROVED\"}[$__range])) / clamp_min(sum(increase(doc_to_fhir_jobs_completed_total{tenant=~\"$tenant\"}[$__range])), 1)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "yellow", "value": 70 }, { "color": "green", "value": 90 }] }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "FHIR Validation Pass Rate",
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "100 * sum(increase(doc_to_fhir_fhir_validation_total{valid=\"true\"}[$__range])) / clamp_min(sum(increase(doc_to_fhir_fhir_validation_total[$__range])), 1)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "yellow", "value": 90 }, { "color": "green", "value": 98 }] }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Avg Confidence",
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "sum(rate(doc_to_fhir_confidence_sum[15m])) / clamp_min(sum(rate(doc_to_fhir_confidence_count[15m])), 0.0001)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "yellow", "value": 0.8 }, { "color": "green", "value": 0.9 }] }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "area" }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "DLQ Events (range)",
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(increase(doc_to_fhir_dlq_total[$__range])) or vector(0)", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 1 }, { "color": "red", "value": 5 }] }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "none" }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Job Submissions (rate/min)",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "60 * sum by (duplicate) (rate(doc_to_fhir_jobs_submitted_total{tenant=~\"$tenant\"}[5m]))", "legendFormat": "duplicate={{duplicate}}", "refId": "A" },
+        { "expr": "60 * sum(rate(doc_to_fhir_jobs_retry_total{tenant=~\"$tenant\"}[5m]))", "legendFormat": "retries", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "fillOpacity": 15, "lineWidth": 2 } } }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Jobs by Triage Outcome (rate/min)",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "60 * sum by (outcome) (rate(doc_to_fhir_jobs_triage_total[5m]))", "legendFormat": "{{outcome}}", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "bars", "stacking": { "mode": "normal" }, "fillOpacity": 70 } } }
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "Extraction Performance & FHIR Quality",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 12 },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "LLM Inference Latency (p50 / p95 / p99)",
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le, model) (rate(doc_to_fhir_llm_latency_seconds_bucket[5m])))", "legendFormat": "p50 {{model}}", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le, model) (rate(doc_to_fhir_llm_latency_seconds_bucket[5m])))", "legendFormat": "p95 {{model}}", "refId": "B" },
+        { "expr": "histogram_quantile(0.99, sum by (le, model) (rate(doc_to_fhir_llm_latency_seconds_bucket[5m])))", "legendFormat": "p99 {{model}}", "refId": "C" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "custom": { "lineWidth": 2 } } }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "End-to-End Job Duration (p50 / p95)",
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(doc_to_fhir_job_duration_seconds_bucket[15m])))", "legendFormat": "p50", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(doc_to_fhir_job_duration_seconds_bucket[15m])))", "legendFormat": "p95", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "custom": { "lineWidth": 2 } } }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Pages Processed by Status & Model (rate/min)",
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "60 * sum by (status, model) (rate(doc_to_fhir_pages_processed_total[5m]))", "legendFormat": "{{status}} ({{model}})", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "custom": { "drawStyle": "bars", "stacking": { "mode": "normal" }, "fillOpacity": 75 } } }
+    },
+    {
+      "id": 14,
+      "type": "row",
+      "title": "Resilience4j (Ollama VLM Guards)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 20 },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Circuit Breaker State (ollamaVlm)",
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 21 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "resilience4j_circuitbreaker_state{name=\"ollamaVlm\",state=~\"closed|half_open|open\"}", "legendFormat": "{{state}}", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "min": 0, "max": 1, "custom": { "drawStyle": "line", "lineInterpolation": "stepAfter", "fillOpacity": 20 } } }
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Bulkhead Permits (Available vs Max)",
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 21 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "resilience4j_bulkhead_available_concurrent_calls{name=\"ollamaVlm\"}", "legendFormat": "available", "refId": "A" },
+        { "expr": "resilience4j_bulkhead_max_allowed_concurrent_calls{name=\"ollamaVlm\"}", "legendFormat": "max", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "min": 0, "custom": { "lineWidth": 2 } } }
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Retry Calls by Kind (rate/min)",
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 21 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "60 * sum by (kind) (rate(resilience4j_retry_calls_total{name=\"ollamaVlm\"}[5m]))", "legendFormat": "{{kind}}", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "custom": { "lineWidth": 2, "fillOpacity": 15 } } }
+    },
+    {
+      "id": 18,
+      "type": "row",
+      "title": "Runtime & Infrastructure (HTTP / JVM / HikariCP)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 28 },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "FHIR Validation Errors by Severity (rate/min)",
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 29 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "60 * sum by (severity) (rate(doc_to_fhir_fhir_validation_errors_total[5m]))", "legendFormat": "{{severity}}", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "bars", "stacking": { "mode": "normal" }, "fillOpacity": 75 } } }
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "JVM Heap Used vs Max",
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 29 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "sum(jvm_memory_used_bytes{application=\"doc-to-fhir\",area=\"heap\"})", "legendFormat": "used", "refId": "A" },
+        { "expr": "sum(jvm_memory_max_bytes{application=\"doc-to-fhir\",area=\"heap\"} > 0)", "legendFormat": "max", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes", "custom": { "lineWidth": 2, "fillOpacity": 15 } } }
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "HikariCP Connections (Active / Pending)",
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 29 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "hikaricp_connections_active{application=\"doc-to-fhir\"}", "legendFormat": "active", "refId": "A" },
+        { "expr": "hikaricp_connections_pending{application=\"doc-to-fhir\"}", "legendFormat": "pending", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "min": 0, "custom": { "lineWidth": 2 } } }
+    },
+    {
+      "id": 22,
+      "type": "row",
+      "title": "PHI-Safe Application Logs (Loki)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 36 },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 23,
+      "type": "logs",
+      "title": "doc-to-fhir Logs",
+      "gridPos": { "h": 12, "w": 24, "x": 0, "y": 37 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        { "expr": "{service=\"doc-to-fhir\"}", "queryType": "range", "refId": "A" }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    }
+  ]
+}

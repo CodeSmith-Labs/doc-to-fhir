@@ -1,0 +1,43 @@
+{
+  "caseId": "elena-carter-lab",
+  "tenantId": "eval-tenant",
+  "expectedTriage": "AUTO_APPROVED",
+  "expectedLoincCodes": ["2345-7", "2160-0", "5804-0", "5802-4"],
+  "expectedIcd10Codes": [],
+  "expectedObservationDates": {
+    "Glucose": "2026-12-19",
+    "Creatinine": "2026-12-19",
+    "Protein [Mass/volume] in Urine by Test strip": "2026-12-18",
+    "Nitrite [Presence] in Urine by Test strip": "2026-12-18"
+  },
+  "pages": [
+    {
+      "document_type": "LAB_REPORT",
+      "document_date": "2026-12-19",
+      "confidence": 0.96,
+      "warnings": [],
+      "patient": { "full_name": "Elena M. Carter", "dob": "1978-05-14", "gender": "female", "mrn": "EC-44210" },
+      "provider": { "name": "Dr. Nina Shah", "facility": "Harbor View Clinic", "npi": "1234567890" },
+      "observations": [
+        { "test_name": "Glucose", "printed_code": "2345-7", "value": 92, "unit": "mg/dL", "reference_range": "70 - 99", "interpretation": "N", "effective_date": "2026-12-19", "confidence": 0.97 },
+        { "test_name": "Creatinine", "printed_code": "2160-0", "value": 0.9, "unit": "mg/dL", "reference_range": "0.6 - 1.2", "interpretation": "N", "effective_date": "2026-12-19", "confidence": 0.97 }
+      ],
+      "conditions": [],
+      "medications": []
+    },
+    {
+      "document_type": "LAB_REPORT",
+      "document_date": "2026-12-19",
+      "confidence": 0.95,
+      "warnings": [],
+      "patient": { "full_name": "Elena M. Carter", "dob": "1978-05-14", "gender": "female", "mrn": "EC-44210" },
+      "provider": null,
+      "observations": [
+        { "test_name": "Urine Protein", "printed_code": null, "value": "Negative", "unit": null, "reference_range": null, "interpretation": null, "effective_date": "2026-12-18", "confidence": 0.95 },
+        { "test_name": "Urine Nitrite", "printed_code": null, "value": "Negative", "unit": null, "reference_range": null, "interpretation": null, "effective_date": "2026-12-18", "confidence": 0.95 }
+      ],
+      "conditions": [],
+      "medications": []
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "caseId": "fax-split-table-ambiguous-unit",
+  "tenantId": "eval-tenant",
+  "expectedTriage": "NEEDS_REVIEW",
+  "expectedLoincCodes": ["4548-4", "98979-8"],
+  "expectedIcd10Codes": ["E11.65"],
+  "expectedObservationDates": {
+    "Hemoglobin A1c": "2026-12-18",
+    "eGFR": "2026-12-18"
+  },
+  "pages": [
+    {
+      "document_type": "LAB_REPORT",
+      "document_date": "2026-12-18",
+      "confidence": 0.78,
+      "warnings": ["Page 2 skewed ~3 degrees; confirm low-contrast column values"],
+      "patient": { "full_name": "Carlos Mendez", "dob": "1970-06-30", "gender": "male", "mrn": "CM-22190" },
+      "provider": null,
+      "observations": [
+        { "test_name": "Hemoglobin A1c", "printed_code": "4548-4", "value": 8.2, "unit": "%", "reference_range": "4.0 - 5.6", "interpretation": "H", "effective_date": "2026-12-18", "confidence": 0.79 }
+      ],
+      "conditions": [
+        { "name": "Type 2 diabetes mellitus with hyperglycemia", "printed_icd10": "E11.65", "clinical_status": "active", "onset_date": null, "confidence": 0.88 }
+      ],
+      "medications": []
+    },
+    {
+      "document_type": "LAB_REPORT",
+      "document_date": "2026-12-18",
+      "confidence": 0.76,
+      "warnings": [],
+      "patient": { "full_name": "Carlos Mendez", "dob": "1970-06-30", "gender": "male", "mrn": "CM-22190" },
+      "provider": null,
+      "observations": [
+        { "test_name": "eGFR", "printed_code": "98979-8", "value": 54, "unit": "mL/min", "reference_range": ">= 60", "interpretation": "L", "effective_date": null, "confidence": 0.75 }
+      ],
+      "conditions": [],
+      "medications": []
+    }
+  ]
+}

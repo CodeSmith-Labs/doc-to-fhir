@@ -6,7 +6,7 @@ services:
       - 'POSTGRES_PASSWORD=secret'
       - 'POSTGRES_USER=myuser'
     ports:
-      - '5432:5432'
+      - '127.0.0.1:${POSTGRES_PORT:-5433}:5432'
   minio:
     image: 'pgsty/minio:latest'
     command: server /data --console-address ":9001"
@@ -16,10 +16,88 @@ services:
       # Dev-only KMS secret key enabling AES-256 SSE-S3 encryption at rest in MinIO
       - 'MINIO_KMS_SECRET_KEY=doc-to-fhir-dev:ZGV2LW1pbmlvLWttcy1rZXktMzItYnl0ZXMtbG9uZyE='
     ports:
-      - '9000:9000'
-      - '9001:9001'
+      - '127.0.0.1:9000:9000'
+      - '127.0.0.1:9001:9001'
     volumes:
       - minio_data:/data
+  prometheus:
+    image: 'prom/prometheus:latest'
+    restart: unless-stopped
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d'
+      - '--storage.tsdb.retention.size=5GB'
+      - '--web.enable-lifecycle'
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    volumes:
+      - './observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro'
+      - './observability/prometheus/rules:/etc/prometheus/rules:ro'
+      - prometheus_data:/prometheus
+    ports:
+      - '127.0.0.1:${PROMETHEUS_PORT:-9091}:9090'
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://localhost:9090/-/healthy >/dev/null 2>&1 || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+  grafana:
+    image: 'grafana/grafana:latest'
+    restart: unless-stopped
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    environment:
+      - 'GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}'
+      - 'GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}'
+      - 'GF_SERVER_ROOT_URL=${GRAFANA_BASE_URL:-http://localhost:3001}'
+      - 'PROMETHEUS_BASE_URL=${PROMETHEUS_BASE_URL:-http://prometheus:9090}'
+      - 'LOKI_BASE_URL=${LOKI_BASE_URL:-http://loki:3100}'
+      - 'GF_USERS_ALLOW_SIGN_UP=false'
+      - 'GF_AUTH_ANONYMOUS_ENABLED=false'
+      - 'GF_ANALYTICS_REPORTING_ENABLED=false'
+      - 'GF_ANALYTICS_CHECK_FOR_UPDATES=false'
+    volumes:
+      - './observability/grafana/provisioning:/etc/grafana/provisioning:ro'
+      - './observability/grafana/dashboards:/var/lib/grafana/dashboards:ro'
+      - grafana_data:/var/lib/grafana
+    ports:
+      - '127.0.0.1:${GRAFANA_PORT:-3001}:3000'
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://localhost:3000/api/health >/dev/null 2>&1 || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+  loki:
+    image: 'grafana/loki:latest'
+    restart: unless-stopped
+    command: ['-config.file=/etc/loki/loki-config.yml']
+    volumes:
+      - './observability/loki/loki-config.yml:/etc/loki/loki-config.yml:ro'
+      - loki_data:/loki
+    ports:
+      - '127.0.0.1:${LOKI_PORT:-3101}:3100'
+  alloy:
+    image: 'grafana/alloy:latest'
+    restart: unless-stopped
+    depends_on:
+      - loki
+    command:
+      - 'run'
+      - '--storage.path=/var/lib/alloy/data'
+      - '--server.http.listen-addr=0.0.0.0:12345'
+      - '/etc/alloy/config.alloy'
+    volumes:
+      - './observability/alloy/config.alloy:/etc/alloy/config.alloy:ro'
+      - './logs:/var/log/doc-to-fhir:ro'
+      - alloy_data:/var/lib/alloy/data
+    ports:
+      - '127.0.0.1:${ALLOY_PORT:-12346}:12345'
 
 volumes:
   minio_data:
+  prometheus_data:
+  grafana_data:
+  loki_data:
+  alloy_data:

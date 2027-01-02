@@ -5,7 +5,7 @@ spring:
     compose:
       enabled: true
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/mydatabase}
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/mydatabase}
     username: ${SPRING_DATASOURCE_USERNAME:myuser}
     password: ${SPRING_DATASOURCE_PASSWORD:secret}
   servlet:
@@ -23,7 +23,7 @@ spring:
     change-log: classpath:db/changelog/db.changelog-master.yaml
   ai:
     ollama:
-      base-url: http://localhost:11434
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
       chat:
         model: medgemma2:e4b-nvfp4
 #        format: json
@@ -33,22 +33,49 @@ spring:
         # Context & Throughput (raised from 2048 for vision + prompt + multi-row lab JSON)
         num-ctx: 4096
         num-batch: 512
-        f16-kv: true
+        # Spring AI 2.1.1 metadata hyphenates uppercase acronym getters (e.g. getF16KV -> f16-k-v)
+        f16-k-v: true
         # Hardware Acceleration
-        num-gpu: -1
+        num-g-p-u: -1
         num-thread: 2
-        use-numa: true
+        use-n-u-m-a: true
         # Memory
-        use-mmap: true
-        use-mlock: true
+        use-m-map: true
+        use-m-lock: true
         # Logic/Quality
         top-p: 0.9
         temperature: 0.0
 
 doc-to-fhir:
+  security:
+    # Local dev defaults to false; enable in production via SECURITY_ENABLED=true or spring.profiles.active=prod
+    enabled: ${SECURITY_ENABLED:false}
+  llm:
+    # Supported: ollama (on-prem / PHI-safe) or cloud (OpenAI-compatible VLM endpoint)
+    provider: ${LLM_PROVIDER:ollama}
+    cloud:
+      base-url: ${CLOUD_VLM_BASE_URL:}
+      api-key: ${CLOUD_VLM_API_KEY:}
+      model: ${CLOUD_VLM_MODEL:gpt-4o-mini}
+      timeout-seconds: ${CLOUD_VLM_TIMEOUT_SECONDS:120}
   extraction:
     max-page-retries: 3
     auto-approve-confidence: 0.85
+    prompt-version: ${EXTRACTION_PROMPT_VERSION:v1.0}
+    max-concurrent-jobs: ${MAX_CONCURRENT_JOBS:1}
+    max-concurrent-pages-per-job: ${MAX_CONCURRENT_PAGES_PER_JOB:1}
+    resilience-backoff-ms: ${RESILIENCE_BACKOFF_MS:5000}
+    max-resilience-waits: ${MAX_RESILIENCE_WAITS:12}
+    max-pages-per-document: ${MAX_PAGES_PER_DOCUMENT:100}
+    lease-timeout-seconds: ${JOB_LEASE_TIMEOUT_SECONDS:300}
+    heartbeat-interval-seconds: ${JOB_HEARTBEAT_INTERVAL_SECONDS:30}
+    recovery-sweep-interval-ms: ${JOB_RECOVERY_SWEEP_MS:30000}
+  delivery:
+    webhook-url: ${DELIVERY_WEBHOOK_URL:}
+    webhook-secret: ${DELIVERY_WEBHOOK_SECRET:}
+    fhir-server-url: ${DELIVERY_FHIR_SERVER_URL:}
+    fhir-bearer-token: ${DELIVERY_FHIR_BEARER_TOKEN:}
+    timeout-seconds: ${DELIVERY_TIMEOUT_SECONDS:15}
   storage:
     # Supported: s3 (AWS S3 / MinIO / GCS S3-interop) or local (AES-256-GCM encrypted disk)
     type: ${STORAGE_TYPE:s3}
@@ -89,7 +116,7 @@ resilience4j:
         minimum-number-of-calls: 5
         failure-rate-threshold: 50
         wait-duration-in-open-state: 30s
-        permitted-number-of-calls-in-half-open-state: 2
+        permitted-number-of-calls-in-half-open-state: 1
         automatic-transition-from-open-to-half-open-enabled: true
         ignore-exceptions:
           - java.lang.IllegalArgumentException
@@ -99,12 +126,59 @@ resilience4j:
     bulkhead-aspect-order: 3
     instances:
       ollamaVlm:
-        max-concurrent-calls: 2
+        max-concurrent-calls: ${OLLAMA_MAX_CONCURRENT_CALLS:1}
         max-wait-duration: 15m
 
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when_authorized
+    prometheus:
+      access: read_only
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        "[http.server.requests]": true
+        "[doc_to_fhir.job.duration]": true
+        "[doc_to_fhir.page.latency]": true
+        "[doc_to_fhir.llm.latency]": true
+        "[doc_to_fhir.confidence]": true
+      slo:
+        "[doc_to_fhir.page.latency]": 15s,30s,60s,120s
+        "[doc_to_fhir.llm.latency]": 15s,30s,60s,120s
+        "[doc_to_fhir.job.duration]": 30s,60s,120s,300s,600s
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+
 logging:
+  file:
+    name: ${LOG_FILE:./logs/doc-to-fhir.log}
+  logback:
+    rollingpolicy:
+      max-file-size: 10MB
+      max-history: 7
+      total-size-cap: 100MB
+  pattern:
+    level: "%5p [${spring.application.name:},traceId=%X{traceId:-},tenantId=%X{tenantId:-},jobId=%X{jobId:-}]"
   level:
-    ca.uhn.fhir.context.FhirContext: WARN
-    ca.uhn.fhir.util.XmlUtil: WARN
-    ca.uhn.fhir.context.support.DefaultProfileValidationSupport: WARN
-    ca.uhn.fhir.parser.LenientErrorHandler: ERROR
+    ca:
+      uhn:
+        fhir:
+          context:
+            support:
+              DefaultProfileValidationSupport: WARN
+          FhirContext: WARN
+          util:
+            XmlUtil: WARN
+          parser:
+            LenientErrorHandler: ERROR

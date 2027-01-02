@@ -1,0 +1,23 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+  external_labels:
+    service: doc-to-fhir
+    env: local
+
+rule_files:
+  - /etc/prometheus/rules/doc-to-fhir-alerts.yml
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: doc-to-fhir
+    metrics_path: /actuator/prometheus
+    static_configs:
+      # Targets host-run Spring Boot on :8080; change to "doc-to-fhir:8080" when containerized.
+      - targets: ["host.docker.internal:8080"]
+        labels:
+          application: doc-to-fhir

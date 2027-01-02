@@ -1,11 +1,15 @@
 package io.codesmith.doc_to_fhir.controllers;
 
+import io.codesmith.doc_to_fhir.config.TenantContextResolver;
 import io.codesmith.doc_to_fhir.dto.AuditEventResponse;
 import io.codesmith.doc_to_fhir.dto.ExtractionPageResponse;
 import io.codesmith.doc_to_fhir.dto.JobAcceptedResponse;
 import io.codesmith.doc_to_fhir.dto.JobStatusResponse;
+import io.codesmith.doc_to_fhir.dto.ReviewDecisionRequest;
 import io.codesmith.doc_to_fhir.services.ExtractionJobService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -24,10 +28,10 @@ import java.util.UUID;
 public class ExtractionV1Controller {
 
     private static final byte[] PDF_MAGIC = {'%', 'P', 'D', 'F', '-'};
-    private static final String DEFAULT_TENANT = "default";
     private static final MediaType FHIR_JSON = MediaType.parseMediaType("application/fhir+json");
 
     private final ExtractionJobService extractionJobService;
+    private final TenantContextResolver tenantContextResolver;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<JobAcceptedResponse> submitExtraction(
@@ -90,15 +94,30 @@ public class ExtractionV1Controller {
         return ResponseEntity.accepted().body(response);
     }
 
+    @PostMapping("/{jobId}/review")
+    public ResponseEntity<JobStatusResponse> reviewJob(
+            @RequestHeader(value = "X-Tenant-Id", required = false) String tenantHeader,
+            @PathVariable UUID jobId,
+            @Valid @RequestBody ReviewDecisionRequest request) {
+        String tenantId = normalizeTenant(tenantHeader);
+        String reviewer = tenantContextResolver.resolveReviewer(request.reviewer());
+        return ResponseEntity.ok(extractionJobService.reviewJob(tenantId, jobId, request, reviewer));
+    }
+
+    @GetMapping("/{jobId}/pages/{pageNumber}/image")
+    public ResponseEntity<byte[]> getPageImage(
+            @RequestHeader(value = "X-Tenant-Id", required = false) String tenantHeader,
+            @PathVariable UUID jobId,
+            @PathVariable int pageNumber) throws IOException {
+        byte[] png = extractionJobService.getPageImageBytes(normalizeTenant(tenantHeader), jobId, pageNumber);
+        return ResponseEntity.ok()
+                .contentType(MediaType.IMAGE_PNG)
+                .cacheControl(CacheControl.noStore().cachePrivate())
+                .body(png);
+    }
+
     private String normalizeTenant(String tenantHeader) {
-        if (tenantHeader == null || tenantHeader.isBlank()) {
-            return DEFAULT_TENANT;
-        }
-        String trimmed = tenantHeader.trim();
-        if (trimmed.length() > 64 || !trimmed.matches("[A-Za-z0-9._-]+")) {
-            throw new IllegalArgumentException("Invalid X-Tenant-Id header.");
-        }
-        return trimmed;
+        return tenantContextResolver.resolveTenant(tenantHeader);
     }
 
     private boolean isPdf(MultipartFile file) throws IOException {

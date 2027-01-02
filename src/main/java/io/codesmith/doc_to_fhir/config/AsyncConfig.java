@@ -11,7 +11,7 @@ import java.util.concurrent.Executors;
 
 @Configuration
 @EnableAsync
-@EnableConfigurationProperties({StorageProperties.class, ExtractionProperties.class})
+@EnableConfigurationProperties({StorageProperties.class, ExtractionProperties.class, LlmProperties.class, SecurityProperties.class, DeliveryProperties.class})
 public class AsyncConfig {
 
     @Bean(name = "extractionTaskExecutor", destroyMethod = "close")

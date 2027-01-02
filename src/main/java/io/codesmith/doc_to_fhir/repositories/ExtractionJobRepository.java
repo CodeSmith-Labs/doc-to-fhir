@@ -32,4 +32,50 @@ public interface ExtractionJobRepository extends JpaRepository<ExtractionJob, UU
                          @Param("expectedStatus") JobStatus expectedStatus,
                          @Param("newStatus") JobStatus newStatus,
                          @Param("now") OffsetDateTime now);
+
+    @Modifying
+    @Query(value = """
+            UPDATE extraction_job
+               SET status = 'PROCESSING',
+                   locked_by = :workerId,
+                   heartbeat_at = :now,
+                   updated_at = :now
+             WHERE id = (
+                   SELECT id FROM extraction_job
+                    WHERE id = :jobId
+                      AND status = 'PENDING'
+                    FOR UPDATE SKIP LOCKED
+             )
+            """, nativeQuery = true)
+    int claimJobWithLease(@Param("jobId") UUID jobId,
+                          @Param("workerId") String workerId,
+                          @Param("now") OffsetDateTime now);
+
+    @Modifying
+    @Query("""
+            UPDATE ExtractionJob j
+               SET j.heartbeatAt = :now,
+                   j.updatedAt = :now
+             WHERE j.id = :jobId
+               AND j.status = 'PROCESSING'
+               AND j.lockedBy = :workerId
+            """)
+    int renewHeartbeat(@Param("jobId") UUID jobId,
+                       @Param("workerId") String workerId,
+                       @Param("now") OffsetDateTime now);
+
+    @Query("""
+            SELECT j FROM ExtractionJob j
+             WHERE j.status = 'PROCESSING'
+               AND j.heartbeatAt IS NOT NULL
+               AND j.heartbeatAt < :cutoff
+            """)
+    List<ExtractionJob> findStaleProcessingJobs(@Param("cutoff") OffsetDateTime cutoff);
+
+    @Query("""
+            SELECT j.id FROM ExtractionJob j
+             WHERE j.status = 'PENDING'
+             ORDER BY j.createdAt ASC
+            """)
+    List<UUID> findPendingJobIds();
 }

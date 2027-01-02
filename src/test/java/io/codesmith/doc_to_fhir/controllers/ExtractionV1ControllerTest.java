@@ -1,5 +1,6 @@
 package io.codesmith.doc_to_fhir.controllers;
 
+import io.codesmith.doc_to_fhir.config.TenantContextResolver;
 import io.codesmith.doc_to_fhir.domain.AuditEventType;
 import io.codesmith.doc_to_fhir.domain.JobStatus;
 import io.codesmith.doc_to_fhir.domain.PageStatus;
@@ -35,7 +36,7 @@ class ExtractionV1ControllerTest {
 
     private final ExtractionJobService jobService = mock(ExtractionJobService.class);
     private final MockMvc mockMvc = MockMvcBuilders
-            .standaloneSetup(new ExtractionV1Controller(jobService))
+            .standaloneSetup(new ExtractionV1Controller(jobService, new TenantContextResolver()))
             .setControllerAdvice(new GlobalExceptionHandler())
             .build();
 
@@ -148,5 +149,31 @@ class ExtractionV1ControllerTest {
         mockMvc.perform(get("/api/v1/extractions/{id}/events", jobId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].eventType").value("JOB_SUBMITTED"));
+    }
+
+    @Test
+    void reviewsJobAndServesPrivatePageImage() throws Exception {
+        UUID jobId = UUID.randomUUID();
+        OffsetDateTime now = OffsetDateTime.now();
+        when(jobService.reviewJob(eq("default"), eq(jobId), any(), eq("local-reviewer")))
+                .thenReturn(new JobStatusResponse(
+                        jobId, "default", "lab.pdf", JobStatus.COMPLETED,
+                        2, 2, TriageOutcome.HUMAN_APPROVED, 0.99,
+                        List.of(), List.of(), null, null, 0, now, now));
+        byte[] png = new byte[]{(byte) 0x89, 'P', 'N', 'G'};
+        when(jobService.getPageImageBytes("default", jobId, 1)).thenReturn(png);
+
+        mockMvc.perform(post("/api/v1/extractions/{id}/review", jobId)
+                        .contentType("application/json")
+                        .content("{\"action\":\"APPROVE\",\"note\":\"Reviewed uncoded tests\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.triageOutcome").value("HUMAN_APPROVED"));
+
+        mockMvc.perform(get("/api/v1/extractions/{id}/pages/{page}/image", jobId, 1))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("image/png"))
+                .andExpect(header().string("Cache-Control", "no-store, private"))
+                .andExpect(content().bytes(png));
     }
 }

@@ -59,7 +59,7 @@ public class S3BlobStorageService implements BlobStorageService {
             builder.credentialsProvider(StaticCredentialsProvider.create(
                     AwsBasicCredentials.create(props.getAccessKey(), props.getSecretKey())));
         } else {
-            builder.credentialsProvider(DefaultCredentialsProvider.create());
+            builder.credentialsProvider(DefaultCredentialsProvider.builder().build());
         }
         return builder.build();
     }

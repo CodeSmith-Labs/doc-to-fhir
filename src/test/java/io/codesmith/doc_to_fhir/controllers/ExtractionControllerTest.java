@@ -1,5 +1,6 @@
 package io.codesmith.doc_to_fhir.controllers;
 
+import io.codesmith.doc_to_fhir.config.TenantContextResolver;
 import io.codesmith.doc_to_fhir.services.ExtractionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -21,7 +22,7 @@ class ExtractionControllerTest {
 
     private final ExtractionService extractionService = mock(ExtractionService.class);
     private final MockMvc mockMvc = MockMvcBuilders
-            .standaloneSetup(new ExtractionController(extractionService))
+            .standaloneSetup(new ExtractionController(extractionService, new TenantContextResolver()))
             .setControllerAdvice(new GlobalExceptionHandler())
             .build();
 
@@ -45,7 +46,7 @@ class ExtractionControllerTest {
     @Test
     void forwardsValidPdfToService() throws Exception {
         doReturn(ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body("{\"resourceType\":\"Bundle\"}"))
-                .when(extractionService).extractDocument(any());
+                .when(extractionService).extractDocument(any(), any());
         MockMultipartFile pdf = new MockMultipartFile(
                 "file", "lab.pdf", "application/pdf", "%PDF-1.4\n%test".getBytes(StandardCharsets.UTF_8));
         mockMvc.perform(multipart("/api/extractors/r4").file(pdf))

@@ -1,0 +1,24 @@
+{
+  "caseId": "david-kim-impossible-bp",
+  "tenantId": "eval-tenant",
+  "expectedTriage": "REJECTED",
+  "expectedLoincCodes": ["85354-9"],
+  "expectedIcd10Codes": [],
+  "expectedObservationDates": {},
+  "pages": [
+    {
+      "document_type": "CONSULT_NOTE",
+      "document_date": "2026-12-20",
+      "confidence": 0.95,
+      "warnings": [],
+      "patient": { "full_name": "David Kim", "dob": "1982-09-01", "gender": "male", "mrn": "DK-10022" },
+      "provider": null,
+      "observations": [
+        { "test_name": "Systolic blood pressure", "printed_code": null, "value": 80, "unit": "mmHg", "reference_range": "< 120", "interpretation": null, "effective_date": "2026-12-20", "confidence": 0.95 },
+        { "test_name": "Diastolic blood pressure", "printed_code": null, "value": 110, "unit": "mmHg", "reference_range": "< 80", "interpretation": null, "effective_date": "2026-12-20", "confidence": 0.95 }
+      ],
+      "conditions": [],
+      "medications": []
+    }
+  ]
+}

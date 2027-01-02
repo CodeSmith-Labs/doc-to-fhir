@@ -1,0 +1,12 @@
+apiVersion: 1
+
+providers:
+  - name: doc-to-fhir
+    orgId: 1
+    folder: doc-to-fhir
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

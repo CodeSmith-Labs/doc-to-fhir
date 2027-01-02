@@ -1,17 +1,23 @@
 package io.codesmith.doc_to_fhir.services;
 
 import ca.uhn.fhir.context.FhirContext;
+import io.codesmith.doc_to_fhir.config.ExtractionProperties;
+import io.codesmith.doc_to_fhir.domain.TriageOutcome;
 import io.codesmith.doc_to_fhir.dto.ClinicalExtractionResult;
+import io.codesmith.doc_to_fhir.dto.ClinicalSanityReport;
+import io.codesmith.doc_to_fhir.dto.ExtractionPageRequest;
 import io.codesmith.doc_to_fhir.dto.ExtractionProvenance;
 import io.codesmith.doc_to_fhir.dto.ValidationFailureResponse;
 import io.codesmith.doc_to_fhir.dto.ValidationReport;
+import io.codesmith.doc_to_fhir.observability.ExtractionMetrics;
+import io.codesmith.doc_to_fhir.services.llm.DocumentExtractionClient;
 import io.codesmith.doc_to_fhir.utils.ClinicalMergeService;
 import io.codesmith.doc_to_fhir.utils.ExtractionJsonParser;
 import io.codesmith.doc_to_fhir.utils.PdfImageRenderer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.hl7.fhir.r4.model.Bundle;
-import org.springframework.beans.factory.annotation.Value;
+import org.slf4j.MDC;
 import org.springframework.core.io.Resource;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -28,27 +34,26 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.stream.IntStream;
 
-/**
- * Author: subramanyamadimulam
- * Date: 23/12/26
- */
-
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class ExtractionService {
 
-    private final OllamaVisionGateway ollamaVisionGateway;
+    private final DocumentExtractionClient extractionClient;
     private final ExtractionJsonParser extractionJsonParser;
+    private final ClinicalSanityValidator clinicalSanityValidator;
     private final ClinicalMapperService clinicalMapperService;
     private final FhirValidationService fhirValidationService;
+    private final TriageService triageService;
+    private final ExtractionProperties extractionProperties;
+    private final ExtractionMetrics extractionMetrics;
     private final FhirContext fhirContext;
 
-    @Value("${spring.ai.ollama.chat.model:unknown}")
-    private String modelName;
-
-
     public ResponseEntity<?> extractDocument(Resource resource) throws Exception {
+        return extractDocument(resource, "default");
+    }
+
+    public ResponseEntity<?> extractDocument(Resource resource, String tenantId) throws Exception {
         byte[] pdfBytes = resource.getContentAsByteArray();
         String fileName = resource.getFilename();
         int totalPages = PdfImageRenderer.getPageCount(pdfBytes);
@@ -58,14 +63,10 @@ public class ExtractionService {
             return ResponseEntity.badRequest().body("Document has no pages.");
         }
 
-        // String documentId = auditRepository.createDocumentRecord(fileName, totalPages);
-
-        // 1. Process Page 1 first to establish headerContext for pages 2..N
         ClinicalExtractionResult page1 = extractSinglePage(pdfBytes, 1, totalPages, fileName, "");
         String headerContext = buildHeaderContext(page1);
         pageResults.add(page1);
 
-        // 2. Process Pages 2..N concurrently with Virtual Threads (no --enable-preview needed)
         if (totalPages > 1) {
             try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
                 List<Future<ClinicalExtractionResult>> futures = IntStream.rangeClosed(2, totalPages)
@@ -74,7 +75,6 @@ public class ExtractionService {
                         .toList();
 
                 try {
-                    // Await in exact page order (2..N) so merge stays deterministic
                     for (var future : futures) {
                         pageResults.add(future.get());
                     }
@@ -93,63 +93,64 @@ public class ExtractionService {
             }
         }
 
-        // 3. Merge all pages into a single ClinicalExtractionResult
         ClinicalExtractionResult merged = ClinicalMergeService.merge(pageResults);
-        // auditRepository.saveMergedResult(documentId, merged);
+        ClinicalSanityReport sanityReport = clinicalSanityValidator.validate(merged);
 
-        // 4. Map to HL7 FHIR R4 Bundle (with Provenance) & validate
         String sha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(pdfBytes));
-        ExtractionProvenance provenance = new ExtractionProvenance(sha256, fileName, modelName, Instant.now());
+        List<Integer> pageNumbers = IntStream.rangeClosed(1, totalPages).boxed().toList();
+        ExtractionProvenance provenance = new ExtractionProvenance(
+                sha256, fileName, extractionClient.modelName(), Instant.now(),
+                pageNumbers, extractionProperties.getPromptVersion(), tenantId
+        );
         Bundle bundle = clinicalMapperService.toFhirBundle(merged, provenance);
         ValidationReport report = fhirValidationService.validate(bundle);
+        TriageService.TriageDecision decision = triageService.evaluate(merged, report, sanityReport);
 
-        // 5. Persist audit/validation report
-        // auditRepository.saveValidationReport(documentId, report.valid(), report.issues());
+        List<String> allIssues = new ArrayList<>(report.issues());
+        allIssues.addAll(sanityReport.messages());
+        extractionMetrics.recordFhirValidation(report.valid() && !sanityReport.hasRejects(), report.issues());
 
-        if (report.valid()) {
+        if (decision.outcome() != TriageOutcome.REJECTED) {
             String fhirJson = fhirContext.newJsonParser()
                     .setPrettyPrint(true)
                     .encodeResourceToString(bundle);
 
-            // auditRepository.saveFhirBundle(documentId, fhirJson);
             return ResponseEntity.ok()
-                    .contentType(MediaType.APPLICATION_JSON) // or MediaType.parseMediaType("application/fhir+json")
+                    .contentType(MediaType.APPLICATION_JSON)
                     .header("X-Extraction-Confidence", String.valueOf(merged.confidence()))
+                    .header("X-Triage-Outcome", decision.outcome().name())
                     .body(fhirJson);
         }
 
-        log.warn("FHIR validation failed for {} with {} issue(s): {}", fileName, report.issues().size(), report.issues());
+        // PHI-safe logging: never emit filename, raw FHIR JSON, or patient content
+        log.warn("Sync extraction rejected tenantId={} traceId={} pages={} issuesCount={}",
+                tenantId, MDC.get("traceId"), totalPages, allIssues.size());
         return ResponseEntity.status(422)
                 .contentType(MediaType.APPLICATION_JSON)
+                .header("X-Triage-Outcome", decision.outcome().name())
                 .body(new ValidationFailureResponse(
                         false,
-                        report.issues(),
+                        allIssues,
                         merged.confidence(),
                         merged.warnings()
                 ));
     }
 
     private ClinicalExtractionResult extractSinglePage(byte[] pdfBytes, int pageNumber, int totalPages, String fileName, String headerContext) throws Exception {
-
-        // CPU-bound PDFBox rendering runs outside the Resilience4j bulkhead
         Resource pageResource = PdfImageRenderer.renderPageAsResource(pdfBytes, pageNumber);
-
-        // Resilience4j @Retry -> @CircuitBreaker -> @Bulkhead guards the Ollama call
-        String rawJson = ollamaVisionGateway.extractPage(
+        long llmStart = System.nanoTime();
+        String rawJson = extractionClient.extractPage(new ExtractionPageRequest(
                 pageNumber,
                 totalPages,
                 fileName,
                 headerContext,
                 MimeTypeUtils.IMAGE_JPEG,
                 pageResource
-        );
-
-        ClinicalExtractionResult parsed = extractionJsonParser.parse(rawJson, pageNumber);
-
-        // Persist each page immediately (allows resuming if a later page fails)
-        // auditRepository.savePageResult(documentId, pageNumber, rawJson, parsed);
-
-        return parsed;
+        ));
+        long llmLatencyMs = (System.nanoTime() - llmStart) / 1_000_000L;
+        extractionMetrics.recordLlmLatency(extractionClient.modelName(), extractionClient.providerName(), llmLatencyMs);
+        extractionMetrics.recordPageOutcome("completed", extractionClient.modelName(), llmLatencyMs);
+        return extractionJsonParser.parse(rawJson, pageNumber);
     }
 
     private String buildHeaderContext(ClinicalExtractionResult page1) {

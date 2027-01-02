@@ -1,0 +1,27 @@
+{
+  "caseId": "noisy-impossible-future-dob",
+  "tenantId": "eval-tenant",
+  "expectedTriage": "REJECTED",
+  "expectedLoincCodes": ["2823-3"],
+  "expectedIcd10Codes": ["I10"],
+  "expectedObservationDates": {
+    "Potassium": "2026-12-20"
+  },
+  "pages": [
+    {
+      "document_type": "DISCHARGE_SUMMARY",
+      "document_date": "2026-12-20",
+      "confidence": 0.82,
+      "warnings": [],
+      "patient": { "full_name": "Noisy Scan Patient", "dob": "2099-01-01", "gender": "female", "mrn": "NS-9012" },
+      "provider": null,
+      "observations": [
+        { "test_name": "Potassium", "printed_code": "2823-3", "value": 18.5, "unit": "mmol/L", "reference_range": "3.5 - 5.1", "interpretation": "HH", "effective_date": "2026-12-20", "confidence": 0.81 }
+      ],
+      "conditions": [
+        { "name": "Essential hypertension", "printed_icd10": "I10", "clinical_status": "active", "onset_date": null, "confidence": 0.85 }
+      ],
+      "medications": []
+    }
+  ]
+}

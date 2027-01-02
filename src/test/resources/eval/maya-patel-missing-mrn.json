@@ -1,0 +1,25 @@
+{
+  "caseId": "maya-patel-missing-mrn",
+  "tenantId": "eval-tenant",
+  "expectedTriage": "NEEDS_REVIEW",
+  "expectedLoincCodes": ["2345-7"],
+  "expectedIcd10Codes": [],
+  "expectedObservationDates": {
+    "Glucose": "2026-12-20"
+  },
+  "pages": [
+    {
+      "document_type": "LAB_REPORT",
+      "document_date": "2026-12-20",
+      "confidence": 0.95,
+      "warnings": [],
+      "patient": { "full_name": "Maya Patel", "dob": "1990-02-11", "gender": "female", "mrn": null },
+      "provider": null,
+      "observations": [
+        { "test_name": "Glucose", "printed_code": "2345-7", "value": 105, "unit": "mg/dL", "reference_range": "70 - 99", "interpretation": "H", "effective_date": "2026-12-20", "confidence": 0.95 }
+      ],
+      "conditions": [],
+      "medications": []
+    }
+  ]
+}

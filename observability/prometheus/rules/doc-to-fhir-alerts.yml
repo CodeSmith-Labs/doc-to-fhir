@@ -1,0 +1,81 @@
+groups:
+  - name: doc-to-fhir-operational
+    rules:
+      - alert: DocToFhirDown
+        expr: up{job="doc-to-fhir"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "doc-to-fhir metrics target is unreachable"
+          description: "Prometheus has failed to scrape doc-to-fhir (/actuator/prometheus) for more than 1 minute."
+
+      - alert: OllamaCircuitBreakerOpen
+        expr: resilience4j_circuitbreaker_state{name="ollamaVlm",state="open"} == 1
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Ollama VLM circuit breaker is OPEN"
+          description: "Circuit breaker ollamaVlm has been OPEN for over 30s; new extraction calls are failing fast."
+
+      - alert: HighJobFailureRate
+        expr: >
+          (sum(rate(doc_to_fhir_jobs_completed_total{status="FAILED"}[15m]))
+           / clamp_min(sum(rate(doc_to_fhir_jobs_completed_total[15m])), 0.001)) > 0.10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High extraction job failure rate (>10%)"
+          description: "More than 10% of terminal doc-to-fhir jobs failed over the last 15 minutes."
+
+      - alert: DlqEventsDetected
+        expr: increase(doc_to_fhir_dlq_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Dead-letter queue events detected"
+          description: "One or more poison-pill jobs or exhausted pages were routed to DLQ in the last 5 minutes."
+
+      - alert: HighPageLatencyP95
+        expr: >
+          histogram_quantile(0.95, sum by (le) (rate(doc_to_fhir_page_latency_seconds_bucket[15m]))) > 120
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 page extraction latency exceeds 120s"
+          description: "Page extraction p95 latency has stayed above 120s for 5 minutes."
+
+      - alert: LowExtractionConfidence
+        expr: >
+          (sum(rate(doc_to_fhir_confidence_sum[30m]))
+           / clamp_min(sum(rate(doc_to_fhir_confidence_count[30m])), 0.001)) < 0.80
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Average extraction confidence dropped below 0.80"
+          description: "Average merged confidence score has been below 0.80 over the past 30 minutes."
+
+      - alert: FhirValidationFailureRate
+        expr: >
+          (sum(rate(doc_to_fhir_fhir_validation_total{valid="false"}[15m]))
+           / clamp_min(sum(rate(doc_to_fhir_fhir_validation_total[15m])), 0.001)) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "FHIR R4 validation failure rate exceeds 5%"
+          description: "More than 5% of generated FHIR R4 Bundles failed validation in the last 15 minutes."
+
+      - alert: HighBulkheadSaturation
+        expr: resilience4j_bulkhead_available_concurrent_calls{name="ollamaVlm"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Ollama VLM bulkhead saturated for 5m"
+          description: "All concurrent permits in the ollamaVlm bulkhead have been occupied continuously for 5 minutes."

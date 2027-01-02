@@ -5,3 +5,5 @@ databaseChangeLog:
       file: db/changelog/changes/002-add-async-audit-and-storage.sql
   - include:
       file: db/changelog/changes/003-create-event-publication.sql
+  - include:
+      file: db/changelog/changes/004-add-job-leases-and-append-only-audit.sql

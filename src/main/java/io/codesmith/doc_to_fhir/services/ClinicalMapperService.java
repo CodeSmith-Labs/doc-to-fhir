@@ -36,7 +36,10 @@ public class ClinicalMapperService {
     private static final String UCUM_SYSTEM = "http://unitsofmeasure.org";
     private static final String RXNORM_SYSTEM = "http://www.nlm.nih.gov/research/umls/rxnorm";
     private static final String NPI_SYSTEM = "http://hl7.org/fhir/sid/us-npi";
+    private static final String IDENTIFIER_BASE = "https://vaultintake.codesmith.io/";
     private static final String LOCAL_CODE_SYSTEM = "https://vaultintake.codesmith.io/local-code";
+    private static final String PROVENANCE_EXT_PROMPT_VERSION = "https://vaultintake.codesmith.io/fhir/StructureDefinition/prompt-version";
+    private static final String PROVENANCE_EXT_PAGE_NUMBERS = "https://vaultintake.codesmith.io/fhir/StructureDefinition/source-pages";
     private static final Pattern LOINC_PATTERN = Pattern.compile("^\\d{1,7}-\\d$");
     private static final Pattern SIMPLE_DOSE_PATTERN = Pattern.compile("^(\\d+(?:\\.\\d+)?)\\s+([A-Za-zµ%/%]+)$");
     private static final Pattern PERCENT_VALUE_PATTERN = Pattern.compile("^(\\d+(?:\\.\\d+)?)\\s*%$");
@@ -76,8 +79,12 @@ public class ClinicalMapperService {
         bundle.setId(UUID.randomUUID().toString());
         bundle.setType(Bundle.BundleType.COLLECTION);
 
+        String tenantId = (provenance != null && notBlank(provenance.tenantId()))
+                ? provenance.tenantId().trim()
+                : "default";
+
         // 1. Patient
-        Patient patient = mapPatient(result.patient());
+        Patient patient = mapPatient(result.patient(), tenantId);
         String patientFullUrl = "urn:uuid:" + patient.getId();
         addEntry(bundle, patientFullUrl, patient);
 
@@ -164,7 +171,7 @@ public class ClinicalMapperService {
         return bundle;
     }
 
-    private Patient mapPatient(ClinicalExtractionResult.PatientInfo info) {
+    private Patient mapPatient(ClinicalExtractionResult.PatientInfo info, String tenantId) {
         Patient patient = new Patient();
         patient.setId(UUID.randomUUID().toString());
 
@@ -202,7 +209,7 @@ public class ClinicalMapperService {
 
         if (notBlank(info.mrn())) {
             patient.addIdentifier()
-                    .setSystem("https://vaultintake.codesmith.io/mrn")
+                    .setSystem(IDENTIFIER_BASE + tenantId + "/mrn")
                     .setValue(info.mrn());
         }
 
@@ -375,7 +382,9 @@ public class ClinicalMapperService {
                 ? systolic.effectiveDate()
                 : (diastolic != null && notBlank(diastolic.effectiveDate()) ? diastolic.effectiveDate() : null);
 
-        String effectiveDate = notBlank(itemDate) ? itemDate.trim() : (notBlank(documentDate) ? documentDate.trim() : null);
+        String effectiveDate = itemDate != null && !itemDate.isBlank()
+                ? itemDate.trim()
+                : (documentDate != null && !documentDate.isBlank() ? documentDate.trim() : null);
         if (effectiveDate != null && isIsoDateOrDateTime(effectiveDate)) {
             bp.setEffective(new DateTimeType(effectiveDate));
             if (!notBlank(itemDate)) {
@@ -559,18 +568,28 @@ public class ClinicalMapperService {
         }
 
         String modelName = notBlank(provenance.modelName()) ? provenance.modelName().trim() : "unknown-model";
+        String promptVersion = notBlank(provenance.promptVersion()) ? provenance.promptVersion().trim() : "v1.0";
+        String pagesText = provenance.pageNumbers().isEmpty()
+                ? "unspecified"
+                : provenance.pageNumbers().stream().map(String::valueOf).reduce((a, b) -> a + "," + b).orElse("unspecified");
+
+        prov.addExtension(PROVENANCE_EXT_PROMPT_VERSION, new StringType(promptVersion));
+        prov.addExtension(PROVENANCE_EXT_PAGE_NUMBERS, new StringType(pagesText));
+
         prov.addAgent()
                 .setType(new CodeableConcept().addCoding(new Coding()
                         .setSystem("http://terminology.hl7.org/CodeSystem/provenance-participant-type")
                         .setCode("assembler")
                         .setDisplay("Assembler")))
-                .setWho(new Reference().setDisplay("doc-to-fhir (" + modelName + ")"));
+                .setWho(new Reference().setDisplay("doc-to-fhir (" + modelName + ", prompt=" + promptVersion + ")"));
 
         Provenance.ProvenanceEntityComponent entity = prov.addEntity()
                 .setRole(Provenance.ProvenanceEntityRole.SOURCE);
         Reference what = new Reference();
         if (notBlank(provenance.filename())) {
-            what.setDisplay(provenance.filename().trim());
+            what.setDisplay(provenance.filename().trim() + " [pages: " + pagesText + "]");
+        } else {
+            what.setDisplay("source document [pages: " + pagesText + "]");
         }
         if (notBlank(provenance.documentSha256())) {
             what.setIdentifier(new Identifier()
@@ -579,10 +598,12 @@ public class ClinicalMapperService {
         }
         entity.setWhat(what);
 
-        String summary = "Extracted from %s (SHA-256: %s) by doc-to-fhir using %s at %s".formatted(
+        String summary = "Extracted from %s (pages %s, SHA-256: %s) by doc-to-fhir using %s (prompt %s) at %s".formatted(
                 notBlank(provenance.filename()) ? provenance.filename().trim() : "source document",
+                pagesText,
                 notBlank(provenance.documentSha256()) ? provenance.documentSha256().trim() : "unknown",
                 modelName,
+                promptVersion,
                 provenance.extractedAt().toString()
         );
         setNarrative(prov, summary);
@@ -594,16 +615,32 @@ public class ClinicalMapperService {
         String name = item.testName().toLowerCase(Locale.ROOT);
         if (name.contains("echocardiogram") || name.contains("tte") || name.contains("tee")
                 || name.contains("lvef") || name.contains("ejection fraction")
+                || name.contains("cavity size") || name.contains("wall motion")
+                || name.contains("regurgitation") || name.contains("stenosis")
+                || name.contains("pericardial") || name.contains("effusion")
                 || name.contains("radiograph") || name.contains("x-ray") || name.contains("xray")
                 || name.contains("cxr") || name.contains("ultrasound") || name.contains("mammogram")
                 || name.contains("angiogram") || name.contains("doppler")
+                || name.contains("impression") || name.contains("consolidation")
+                || name.contains("infiltrate") || name.contains("atelectasis")
+                || name.contains("pneumothorax") || name.contains("cardiomegaly")
                 || name.matches(".*\\b(ct|mri)\\b.*")) {
             return ObservationCategory.IMAGING;
         }
         if (name.contains("electrocardiogram") || name.contains("holter")
                 || name.contains("stress test") || name.contains("qtc")
-                || name.contains("qt interval") || name.matches(".*\\b(ecg|ekg)\\b.*")) {
+                || name.contains("qt interval") || name.contains("sinus rhythm")
+                || name.contains("fibrillation") || name.contains("flutter")
+                || name.contains("bundle branch") || name.matches(".*\\b(ecg|ekg)\\b.*")) {
             return ObservationCategory.PROCEDURE;
+        }
+        if (name.contains("general appearance") || name.contains("cardiovascular")
+                || name.contains("pulmonary") || name.contains("extremities")
+                || name.contains("neurologic") || name.contains("heent")
+                || name.contains("abdomen") || name.contains("abdominal")
+                || name.contains("musculoskeletal") || name.contains("psychiatric")
+                || name.contains("physical exam") || name.contains("review of systems")) {
+            return ObservationCategory.EXAM;
         }
         if (name.contains("blood pressure")
                 || name.contains("heart rate")
@@ -837,7 +874,8 @@ public class ClinicalMapperService {
         VITAL_SIGNS("vital-signs", "Vital Signs"),
         LABORATORY("laboratory", "Laboratory"),
         IMAGING("imaging", "Imaging"),
-        PROCEDURE("procedure", "Procedure");
+        PROCEDURE("procedure", "Procedure"),
+        EXAM("exam", "Exam");
 
         final String code;
         final String display;

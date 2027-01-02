@@ -5,9 +5,11 @@ import io.codesmith.doc_to_fhir.dto.AuditEventResponse;
 import io.codesmith.doc_to_fhir.dto.ExtractionPageResponse;
 import io.codesmith.doc_to_fhir.dto.JobAcceptedResponse;
 import io.codesmith.doc_to_fhir.dto.JobStatusResponse;
+import io.codesmith.doc_to_fhir.dto.ReviewDecisionRequest;
 import io.codesmith.doc_to_fhir.dto.ValidationReport;
 import io.codesmith.doc_to_fhir.exceptions.ConflictException;
 import io.codesmith.doc_to_fhir.exceptions.ResourceNotFoundException;
+import io.codesmith.doc_to_fhir.observability.ExtractionMetrics;
 import io.codesmith.doc_to_fhir.repositories.AuditEventRepository;
 import io.codesmith.doc_to_fhir.repositories.ExtractionJobRepository;
 import io.codesmith.doc_to_fhir.repositories.ExtractionPageRepository;
@@ -43,6 +45,9 @@ public class ExtractionJobService {
     private final BlobStorageService blobStorageService;
     private final AuditService auditService;
     private final AsyncExtractionDispatcher dispatcher;
+    private final ExtractionMetrics extractionMetrics;
+    private final ReviewCorrectionService reviewCorrectionService;
+    private final OutboundDeliveryService outboundDeliveryService;
     private final JsonMapper jsonMapper;
 
     @Transactional
@@ -60,6 +65,7 @@ public class ExtractionJobService {
                 ExtractionJob job = existing.get();
                 auditService.record(job.getId(), tenantId, AuditEventType.JOB_DUPLICATE_HIT, null,
                         Map.of("sha256", sha256));
+                extractionMetrics.recordJobSubmitted(tenantId, true);
                 return new JobAcceptedResponse(job.getId(), job.getStatus(), true);
             }
 
@@ -91,11 +97,13 @@ public class ExtractionJobService {
                         .orElseThrow(() -> race);
                 auditService.record(winner.getId(), tenantId, AuditEventType.JOB_DUPLICATE_HIT, null,
                         Map.of("sha256", sha256, "concurrent", true));
+                extractionMetrics.recordJobSubmitted(tenantId, true);
                 return new JobAcceptedResponse(winner.getId(), winner.getStatus(), true);
             }
 
             auditService.record(jobId, tenantId, AuditEventType.JOB_SUBMITTED, null,
                     Map.of("filename", filename, "sizeBytes", sizeBytes, "sha256", sha256));
+            extractionMetrics.recordJobSubmitted(tenantId, false);
 
             dispatchAfterCommit(jobId);
             return new JobAcceptedResponse(jobId, JobStatus.PENDING, false);
@@ -123,7 +131,7 @@ public class ExtractionJobService {
     @Transactional(readOnly = true)
     public List<ExtractionPageResponse> getPages(String tenantId, UUID jobId) {
         findScopedJob(tenantId, jobId);
-        return pageRepository.findByJobIdOrderByPageNumberAsc(jobId).stream()
+        return pageRepository.findByJobIdAndTenantIdOrderByPageNumberAsc(jobId, tenantId).stream()
                 .map(p -> new ExtractionPageResponse(
                         p.getPageNumber(),
                         p.getStatus(),
@@ -141,7 +149,7 @@ public class ExtractionJobService {
     @Transactional(readOnly = true)
     public List<AuditEventResponse> getEvents(String tenantId, UUID jobId) {
         findScopedJob(tenantId, jobId);
-        return auditEventRepository.findByJobIdOrderByCreatedAtAsc(jobId).stream()
+        return auditEventRepository.findByJobIdAndTenantIdOrderByCreatedAtAsc(jobId, tenantId).stream()
                 .map(e -> new AuditEventResponse(
                         e.getId(),
                         e.getEventType(),
@@ -189,7 +197,7 @@ public class ExtractionJobService {
             throw new ConflictException("Job %s is currently processing.".formatted(jobId));
         }
 
-        List<ExtractionPage> pages = pageRepository.findByJobIdOrderByPageNumberAsc(jobId);
+        List<ExtractionPage> pages = pageRepository.findByJobIdAndTenantIdOrderByPageNumberAsc(jobId, tenantId);
         long resumablePages = pages.stream()
                 .filter(p -> p.getStatus() == PageStatus.FAILED || p.getStatus() == PageStatus.PENDING)
                 .count();
@@ -216,9 +224,89 @@ public class ExtractionJobService {
 
         auditService.record(jobId, tenantId, AuditEventType.JOB_RETRY_REQUESTED, null,
                 Map.of("retryCount", job.getRetryCount(), "resumablePages", resumablePages));
+        extractionMetrics.recordJobRetry(tenantId);
 
         dispatchAfterCommit(jobId);
         return new JobAcceptedResponse(jobId, JobStatus.PENDING, false);
+    }
+
+    @Transactional
+    public JobStatusResponse reviewJob(String tenantId,
+                                       UUID jobId,
+                                       ReviewDecisionRequest request,
+                                       String reviewer) {
+        ExtractionJob job = findScopedJob(tenantId, jobId);
+        if (job.getStatus() != JobStatus.NEEDS_REVIEW) {
+            throw new ConflictException(
+                    "Only NEEDS_REVIEW jobs can be reviewed (job=%s, status=%s).".formatted(jobId, job.getStatus()));
+        }
+
+        String note = request.note() == null ? "" : request.note().trim();
+        if (request.action() == ReviewAction.REJECT && note.isEmpty()) {
+            throw new IllegalArgumentException("A reason note is required when rejecting a job.");
+        }
+
+        TriageOutcome previousOutcome = job.getTriageOutcome();
+        AuditEventType eventType;
+        List<String> updatedFields = List.of();
+        List<ReviewCorrectionService.FieldChange> changes = List.of();
+        if (request.action() == ReviewAction.APPROVE) {
+            if (request.corrections() != null && request.corrections().hasAny()) {
+                List<String> existingIssues = parseIssues(job.getValidationReportJson());
+                ReviewCorrectionService.CorrectionOutcome outcome = reviewCorrectionService.applyCorrections(
+                        job.getFhirBundleJson(), tenantId, reviewer, request.corrections(), existingIssues);
+                job.setFhirBundleJson(outcome.updatedBundleJson());
+                job.setValidationReportJson(jsonMapper.writeValueAsString(
+                        new ValidationReport(outcome.valid(), outcome.remainingIssues())));
+                updatedFields = outcome.updatedFields();
+                changes = outcome.changes();
+            }
+            job.setStatus(JobStatus.COMPLETED);
+            job.setTriageOutcome(TriageOutcome.HUMAN_APPROVED);
+            eventType = AuditEventType.REVIEW_APPROVED;
+        } else {
+            job.setStatus(JobStatus.REJECTED);
+            job.setTriageOutcome(TriageOutcome.REJECTED);
+            eventType = AuditEventType.REVIEW_REJECTED;
+        }
+        jobRepository.save(job);
+
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("reviewer", reviewer);
+        details.put("previousOutcome", previousOutcome == null ? null : previousOutcome.name());
+        details.put("newOutcome", job.getTriageOutcome().name());
+        if (!updatedFields.isEmpty()) {
+            details.put("correctedFields", updatedFields);
+        }
+        if (!changes.isEmpty()) {
+            details.put("changes", changes);
+        }
+        if (!note.isEmpty()) {
+            details.put("note", note);
+        }
+        auditService.record(jobId, tenantId, eventType, null, details);
+        extractionMetrics.recordReviewDecision(tenantId, job.getTriageOutcome());
+        log.info("Review decision recorded jobId={} tenantId={} action={} outcome={}",
+                jobId, tenantId, request.action(), job.getTriageOutcome());
+
+        if (job.getTriageOutcome() == TriageOutcome.HUMAN_APPROVED) {
+            outboundDeliveryService.deliverIfApproved(job);
+        }
+
+        return toStatusResponse(job);
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] getPageImageBytes(String tenantId, UUID jobId, int pageNumber) throws IOException {
+        findScopedJob(tenantId, jobId);
+        ExtractionPage page = pageRepository.findByJobIdAndPageNumberAndTenantId(jobId, pageNumber, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Page %d not found for job %s".formatted(pageNumber, jobId)));
+        if (page.getImageObjectKey() == null || page.getImageObjectKey().isBlank()) {
+            throw new ResourceNotFoundException(
+                    "Rendered image not available for job %s page %d".formatted(jobId, pageNumber));
+        }
+        return blobStorageService.getObjectBytes(page.getImageObjectKey());
     }
 
     private ExtractionJob findScopedJob(String tenantId, UUID jobId) {

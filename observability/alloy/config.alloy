@@ -1,0 +1,42 @@
+local.file_match "doc_to_fhir_logs" {
+  path_targets = [{
+    __path__ = "/var/log/doc-to-fhir/*.log",
+    service  = "doc-to-fhir",
+    env      = "local",
+  }]
+  sync_period = "5s"
+}
+
+loki.source.file "doc_to_fhir_logs" {
+  targets               = local.file_match.doc_to_fhir_logs.targets
+  forward_to            = [loki.process.doc_to_fhir.receiver]
+  tail_from_end         = false
+  legacy_positions_file = "/var/lib/alloy/data/positions.yaml"
+}
+
+loki.process "doc_to_fhir" {
+  // Spring Boot multiline stack traces stay grouped with the preceding timestamped log line
+  stage.multiline {
+    firstline     = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}"
+    max_wait_time = "3s"
+  }
+
+  // Extract low-cardinality level label only (never label high-cardinality jobId/traceId/PHI)
+  stage.regex {
+    expression = "^\\d{4}-\\d{2}-\\d{2}T[^ ]+\\s+(?P<level>TRACE|DEBUG|INFO|WARN|ERROR)\\s+"
+  }
+
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "caseId": "arthur-kensington-cardiac",
+  "tenantId": "eval-tenant",
+  "expectedTriage": "AUTO_APPROVED",
+  "expectedLoincCodes": ["85354-9", "10230-1", "8636-3", "600-7", "98979-8"],
+  "expectedIcd10Codes": ["I50.23", "I25.10", "E11.22", "N18.32"],
+  "expectedObservationDates": {
+    "Left ventricular Ejection fraction": "2026-12-22",
+    "Q-T interval corrected": "2026-12-21",
+    "Bacteria identified in Blood by Culture": "2026-12-21"
+  },
+  "pages": [
+    {
+      "document_type": "DISCHARGE_SUMMARY",
+      "document_date": "2026-12-26",
+      "confidence": 0.96,
+      "warnings": [],
+      "patient": { "full_name": "Arthur D. Kensington", "dob": "1962-11-08", "gender": "male", "mrn": "904812" },
+      "provider": { "name": "Dr. Priya Nair", "facility": "St. Jude Regional Medical Center", "npi": "1456789012" },
+      "observations": [
+        { "test_name": "Systolic blood pressure", "printed_code": null, "value": 124, "unit": "mmHg", "reference_range": "< 120", "interpretation": "H", "effective_date": "2026-12-26", "confidence": 0.97 },
+        { "test_name": "Diastolic blood pressure", "printed_code": null, "value": 76, "unit": "mmHg", "reference_range": "< 80", "interpretation": null, "effective_date": "2026-12-26", "confidence": 0.97 },
+        { "test_name": "LVEF", "printed_code": null, "value": "38%", "unit": null, "reference_range": null, "interpretation": "N", "effective_date": "2026-12-22", "confidence": 0.95 },
+        { "test_name": "QTc", "printed_code": null, "value": 452, "unit": "ms", "reference_range": null, "interpretation": null, "effective_date": "2026-12-21", "confidence": 0.95 },
+        { "test_name": "Blood Culture", "printed_code": null, "value": "No growth at 48 hours", "unit": null, "reference_range": null, "interpretation": null, "effective_date": "2026-12-21", "confidence": 0.95 },
+        { "test_name": "eGFR", "printed_code": "98979-8", "value": 41, "unit": "mL/min/1.73m2", "reference_range": ">= 60", "interpretation": "L", "effective_date": "2026-12-22", "confidence": 0.97 }
+      ],
+      "conditions": [
+        { "name": "Acute on chronic systolic heart failure", "printed_icd10": "I50.23", "clinical_status": "active", "onset_date": "2026-12-21", "confidence": 0.97 },
+        { "name": "Atherosclerotic heart disease of native coronary artery", "printed_icd10": "I25.10", "clinical_status": "active", "onset_date": null, "confidence": 0.96 },
+        { "name": "Type 2 diabetes mellitus with diabetic chronic kidney disease", "printed_icd10": "E11.22", "clinical_status": "active", "onset_date": null, "confidence": 0.96 },
+        { "name": "Chronic kidney disease, stage 3b", "printed_icd10": "N18.32", "clinical_status": "active", "onset_date": null, "confidence": 0.96 }
+      ],
+      "medications": [
+        { "name": "Furosemide", "dose": "40 mg", "route": "PO", "frequency": "QD", "status": "active", "confidence": 0.98 },
+        { "name": "Empagliflozin", "dose": "10 mg", "route": "PO", "frequency": "QD", "status": "active", "confidence": 0.98 },
+        { "name": "Potassium Chloride", "dose": "20 mEq", "route": "PO", "frequency": "BID (inpatient repletion)", "status": "completed", "confidence": 0.98 }
+      ]
+    }
+  ]
+}

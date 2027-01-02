@@ -5,5 +5,6 @@ public enum JobStatus {
     PROCESSING,
     NEEDS_REVIEW,
     COMPLETED,
+    REJECTED,
     FAILED
 }

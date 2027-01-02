@@ -53,11 +53,11 @@ public final class ClinicalMergeService {
         }
 
         // First non-blank document metadata wins
-        String docType = firstNonBlank(pages, ClinicalExtractionResult::documentType);
+        String docType = firstNonBlank(pages, r -> r.documentType());
         if (docType == null) {
             docType = "OTHER";
         }
-        String docDate = firstNonBlank(pages, ClinicalExtractionResult::documentDate);
+        String docDate = firstNonBlank(pages, r -> r.documentDate());
 
         // Merge PatientInfo field-by-field (fill blanks/nulls from later pages)
         ClinicalExtractionResult.PatientInfo patient = new ClinicalExtractionResult.PatientInfo(
@@ -88,14 +88,14 @@ public final class ClinicalMergeService {
 
         double avgConfidence = pages.stream()
                 .filter(Objects::nonNull)
-                .mapToDouble(ClinicalExtractionResult::confidence)
+                .mapToDouble(page -> page.confidence())
                 .average().orElse(0.0);
 
         List<String> warnings = pages.stream()
                 .filter(Objects::nonNull)
                 .flatMap(r -> r.warnings().stream())
                 .filter(w -> w != null && !w.isBlank())
-                .map(String::trim)
+                .map(w -> w.trim())
                 .distinct()
                 .toList();
 
@@ -294,7 +294,7 @@ public final class ClinicalMergeService {
                 .filter(Objects::nonNull)
                 .map(fn)
                 .filter(s -> s != null && !s.isBlank())
-                .map(String::trim)
+                .map(s -> s.trim())
                 .findFirst()
                 .orElse(null);
     }

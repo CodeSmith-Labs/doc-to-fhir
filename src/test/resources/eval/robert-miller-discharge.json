@@ -1,0 +1,50 @@
+{
+  "caseId": "robert-miller-discharge",
+  "tenantId": "eval-tenant",
+  "expectedTriage": "AUTO_APPROVED",
+  "expectedLoincCodes": ["8867-4", "8310-5"],
+  "expectedIcd10Codes": ["I10", "J18.9"],
+  "expectedObservationDates": {
+    "Heart rate": "2026-12-20",
+    "Body temperature": "2026-12-20"
+  },
+  "pages": [
+    {
+      "document_type": "DISCHARGE_SUMMARY",
+      "document_date": "2026-12-20",
+      "confidence": 0.94,
+      "warnings": [],
+      "patient": { "full_name": "Robert J. Miller", "dob": "1955-08-22", "gender": "male", "mrn": "RM-78310" },
+      "provider": { "name": "Dr. Priya Nair", "facility": "St. Jude Regional Medical Center", "npi": "1456789012" },
+      "observations": [
+        { "test_name": "Heart Rate", "printed_code": null, "value": 74, "unit": "bpm", "reference_range": "60 - 100", "interpretation": null, "effective_date": "2026-12-20", "confidence": 0.95 },
+        { "test_name": "Body Temperature", "printed_code": null, "value": 36.7, "unit": "C", "reference_range": "36.1 - 37.2", "interpretation": null, "effective_date": "2026-12-20", "confidence": 0.95 }
+      ],
+      "conditions": [
+        { "name": "hypertension", "printed_icd10": null, "clinical_status": "active", "onset_date": null, "confidence": 0.85 },
+        { "name": "mild community-acquired pneumonia", "printed_icd10": null, "clinical_status": "active", "onset_date": "2026-12-15", "confidence": 0.85 }
+      ],
+      "medications": [
+        { "name": "ACE inhibitor", "dose": null, "route": null, "frequency": null, "status": "active", "confidence": 0.7 },
+        { "name": "empiric antibiotics", "dose": null, "route": null, "frequency": null, "status": "completed", "confidence": 0.7 }
+      ]
+    },
+    {
+      "document_type": "DISCHARGE_SUMMARY",
+      "document_date": "2026-12-20",
+      "confidence": 0.96,
+      "warnings": [],
+      "patient": { "full_name": "Robert J. Miller", "dob": "1955-08-22", "gender": "male", "mrn": "RM-78310" },
+      "provider": null,
+      "observations": [],
+      "conditions": [
+        { "name": "Essential (primary) hypertension", "printed_icd10": "I10", "clinical_status": "active", "onset_date": null, "confidence": 0.97 },
+        { "name": "Community-acquired pneumonia, right lower lobe", "printed_icd10": "J18.9", "clinical_status": "resolved", "onset_date": "2026-12-15", "confidence": 0.97 }
+      ],
+      "medications": [
+        { "name": "Lisinopril", "dose": "10 mg", "route": "PO", "frequency": "QD", "status": "active", "confidence": 0.98 },
+        { "name": "Azithromycin", "dose": "500 mg", "route": "PO", "frequency": "QD for 5 days", "status": "completed", "confidence": 0.98 }
+      ]
+    }
+  ]
+}
